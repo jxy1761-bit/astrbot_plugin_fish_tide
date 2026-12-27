@@ -1,0 +1,19 @@
+name: astrbot_plugin_fish_tide
+display_name: 潮汐 · Fish Tide
+author: jxy1761-bit
+version: 1.0.0
+desc: 用心境、作息和约定记录角色的日常。提供蓝色小鱼面板、纪念日、日记阅读和可选的主动联系与世界回执。
+short_desc: 查看角色心境、作息与约定。
+repo: https://github.com/jxy1761-bit/astrbot_plugin_fish_tide
+category: ai_context
+tags:
+- 心境
+- 角色扮演
+- 约定
+- 主动联系
+astrbot_version: '>=4.30.5,<5'
+views:
+- name: tide
+  title: 潮汐
+  target: plugin_page
+  icon: views/tide/icon.svg

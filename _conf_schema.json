@@ -1,0 +1,687 @@
+{
+  "binding": {
+    "type": "object",
+    "description": "基础设置",
+    "items": {
+      "enabled": {
+        "type": "bool",
+        "description": "启用潮汐",
+        "default": false,
+        "hint": "先选择管理员私聊与人格，保存后生效。关闭时不读取日记、不记录消息、不发起网络请求。"
+      },
+      "owner_session": {
+        "type": "string",
+        "description": "管理员私聊会话",
+        "default": "",
+        "hint": "在目标私聊中发送 /sid 获取会话标识。仅允许 AstrBot 管理员的 FriendMessage。",
+        "_special": "umo"
+      },
+      "persona_id": {
+        "type": "string",
+        "description": "绑定人格",
+        "default": "",
+        "hint": "只处理此人格的对话。切换绑定后会使用独立档案。",
+        "_special": "select_persona"
+      },
+      "display_name": {
+        "type": "string",
+        "description": "面板显示名",
+        "default": "",
+        "hint": "可选，仅在本机面板显示。"
+      },
+      "inject_context": {
+        "type": "bool",
+        "description": "将当前心境、作息与相关约定提供给聊天模型",
+        "default": false,
+        "hint": "只改变本轮上下文。关闭时仍可在面板查看。"
+      }
+    }
+  },
+  "analysis": {
+    "type": "object",
+    "description": "情绪与约定",
+    "items": {
+      "judge_provider": {
+        "type": "string",
+        "description": "送达后分析模型",
+        "default": "",
+        "hint": "启用后会将绑定私聊的当轮对话、少量近文和关联约定交给此模型。留空跳过。",
+        "_special": "select_provider"
+      },
+      "analysis_timeout": {
+        "type": "int",
+        "description": "单次分析超时（秒）",
+        "default": 35,
+        "slider": {
+          "min": 5,
+          "max": 120,
+          "step": 1
+        }
+      },
+      "context_minutes": {
+        "type": "int",
+        "description": "近文有效时间（分钟）",
+        "default": 15,
+        "slider": {
+          "min": 1,
+          "max": 120,
+          "step": 1
+        }
+      },
+      "reflect_enabled": {
+        "type": "bool",
+        "description": "独立体会当前感受",
+        "default": false,
+        "hint": "需要作息与感受模型。"
+      },
+      "dream_enabled": {
+        "type": "bool",
+        "description": "起床后生成简短梦境",
+        "default": false,
+        "hint": "需要作息与感受模型，以及完整作息时段。"
+      },
+      "rest_provider": {
+        "type": "string",
+        "description": "作息与感受模型",
+        "default": "",
+        "hint": "留空即不调用。只使用这里明确选择的对话模型。",
+        "_special": "select_provider"
+      },
+      "manual_limit": {
+        "type": "int",
+        "description": "面板待定约定数量上限（0 表示不限）",
+        "default": 0,
+        "slider": {
+          "min": 0,
+          "max": 100,
+          "step": 1
+        }
+      },
+      "manual_days": {
+        "type": "int",
+        "description": "手动约定保留天数",
+        "default": 14,
+        "slider": {
+          "min": 1,
+          "max": 365,
+          "step": 1
+        }
+      }
+    }
+  },
+  "mood": {
+    "type": "object",
+    "description": "心境调节",
+    "items": {
+      "base_joy": {
+        "type": "int",
+        "description": "开心基准值",
+        "default": 55,
+        "slider": {
+          "min": 0,
+          "max": 100,
+          "step": 1
+        }
+      },
+      "base_stress": {
+        "type": "int",
+        "description": "压力基准值",
+        "default": 15,
+        "slider": {
+          "min": 0,
+          "max": 100,
+          "step": 1
+        }
+      },
+      "base_fatigue": {
+        "type": "int",
+        "description": "疲劳初始值",
+        "default": 28,
+        "slider": {
+          "min": 0,
+          "max": 100,
+          "step": 1
+        }
+      },
+      "base_social": {
+        "type": "int",
+        "description": "社交基准值",
+        "default": 48,
+        "slider": {
+          "min": 0,
+          "max": 100,
+          "step": 1
+        }
+      },
+      "base_attachment": {
+        "type": "int",
+        "description": "依恋基准值",
+        "default": 50,
+        "slider": {
+          "min": 0,
+          "max": 100,
+          "step": 1
+        }
+      },
+      "base_curiosity": {
+        "type": "int",
+        "description": "好奇基准值",
+        "default": 52,
+        "slider": {
+          "min": 0,
+          "max": 100,
+          "step": 1
+        }
+      },
+      "base_reflection": {
+        "type": "int",
+        "description": "反思基准值",
+        "default": 48,
+        "slider": {
+          "min": 0,
+          "max": 100,
+          "step": 1
+        }
+      },
+      "base_duty": {
+        "type": "int",
+        "description": "责任基准值",
+        "default": 50,
+        "slider": {
+          "min": 0,
+          "max": 100,
+          "step": 1
+        }
+      },
+      "base_intimacy": {
+        "type": "int",
+        "description": "亲近基准值",
+        "default": 50,
+        "slider": {
+          "min": 0,
+          "max": 100,
+          "step": 1
+        }
+      },
+      "mood_scale": {
+        "type": "int",
+        "description": "单次情绪影响（%）",
+        "default": 100,
+        "slider": {
+          "min": 0,
+          "max": 200,
+          "step": 1
+        }
+      },
+      "stress_half": {
+        "type": "int",
+        "description": "压力回落一半所需小时",
+        "default": 5,
+        "slider": {
+          "min": 1,
+          "max": 168,
+          "step": 1
+        }
+      },
+      "joy_half": {
+        "type": "int",
+        "description": "开心偏离量回落一半所需小时",
+        "default": 18,
+        "slider": {
+          "min": 1,
+          "max": 168,
+          "step": 1
+        }
+      },
+      "fatigue_gain": {
+        "type": "int",
+        "description": "清醒时每小时增加疲劳",
+        "default": 3,
+        "slider": {
+          "min": 0,
+          "max": 20,
+          "step": 1
+        }
+      },
+      "fatigue_relief": {
+        "type": "int",
+        "description": "休息时每小时减少疲劳",
+        "default": 10,
+        "slider": {
+          "min": 1,
+          "max": 30,
+          "step": 1
+        }
+      },
+      "peer_effect": {
+        "type": "int",
+        "description": "配对方正面反馈的影响比例（%）",
+        "default": 25,
+        "slider": {
+          "min": 0,
+          "max": 100,
+          "step": 1
+        },
+        "hint": "只影响开心与减压。0 表示不由配对方提高开心或降低压力。"
+      },
+      "peer_after_setback": {
+        "type": "int",
+        "description": "近期收到用户负面反馈时的比例（%）",
+        "default": 10,
+        "slider": {
+          "min": 0,
+          "max": 100,
+          "step": 1
+        },
+        "hint": "在下方时长内取代常规比例。可与常规比例设置为相同数值。"
+      },
+      "peer_setback_minutes": {
+        "type": "int",
+        "description": "用户负面反馈的影响时长（分钟）",
+        "default": 120,
+        "slider": {
+          "min": 0,
+          "max": 1440,
+          "step": 1
+        },
+        "hint": "设为 0 时始终使用常规比例。"
+      },
+      "peer_hour_limit": {
+        "type": "int",
+        "description": "配对方每小时累计影响上限（%）",
+        "default": 50,
+        "slider": {
+          "min": 0,
+          "max": 500,
+          "step": 1
+        },
+        "hint": "按滚动 60 分钟内累计的基础效果比例计算。设为 0 时只记录互动，不增加开心或降低压力。"
+      }
+    }
+  },
+  "schedule": {
+    "type": "object",
+    "description": "作息",
+    "items": {
+      "bedtime": {
+        "type": "string",
+        "description": "入睡时间",
+        "default": "",
+        "hint": "24 小时制 HH:MM，使用 UTC+8。与起床时间同时留空可关闭固定作息。"
+      },
+      "wake": {
+        "type": "string",
+        "description": "起床时间",
+        "default": "",
+        "hint": "24 小时制 HH:MM，支持跨日。"
+      },
+      "chat_minutes": {
+        "type": "int",
+        "description": "交谈后保持清醒（分钟）",
+        "default": 20,
+        "slider": {
+          "min": 1,
+          "max": 120,
+          "step": 1
+        }
+      },
+      "rest_enabled": {
+        "type": "bool",
+        "description": "允许模型自主选择作息",
+        "default": false,
+        "hint": "需指定作息与感受模型。不会自行开启游戏同步。"
+      },
+      "rest_interval": {
+        "type": "int",
+        "description": "作息评估间隔（分钟）",
+        "default": 30,
+        "slider": {
+          "min": 10,
+          "max": 180,
+          "step": 1
+        }
+      }
+    }
+  },
+  "outreach": {
+    "type": "object",
+    "description": "主动联系",
+    "items": {
+      "contact": {
+        "type": "bool",
+        "description": "允许主动发送私聊",
+        "default": false,
+        "hint": "仅向绑定的管理员私聊发送。须另选模型并填写允许时段。"
+      },
+      "contact_provider": {
+        "type": "string",
+        "description": "主动联系模型",
+        "default": "",
+        "hint": "会参考该私聊最近的对话及当前心境。留空停用。",
+        "_special": "select_provider"
+      },
+      "contact_start": {
+        "type": "string",
+        "description": "允许开始时间",
+        "default": "",
+        "hint": "HH:MM，UTC+8。"
+      },
+      "contact_end": {
+        "type": "string",
+        "description": "允许结束时间",
+        "default": "",
+        "hint": "HH:MM，UTC+8。支持跨日。"
+      },
+      "contact_gap": {
+        "type": "int",
+        "description": "距上次来信至少（分钟）",
+        "default": 60,
+        "slider": {
+          "min": 10,
+          "max": 1440,
+          "step": 1
+        }
+      },
+      "contact_limit": {
+        "type": "int",
+        "description": "来信超过此时间就不再发起（小时）",
+        "default": 24,
+        "slider": {
+          "min": 1,
+          "max": 168,
+          "step": 1
+        }
+      },
+      "contact_poll": {
+        "type": "int",
+        "description": "检查间隔（分钟）",
+        "default": 5,
+        "slider": {
+          "min": 1,
+          "max": 60,
+          "step": 1
+        }
+      }
+    }
+  },
+  "journal": {
+    "type": "object",
+    "description": "日记与记忆",
+    "items": {
+      "diary_enabled": {
+        "type": "bool",
+        "description": "允许管理员在面板只读日记",
+        "default": false
+      },
+      "diary_folder": {
+        "type": "string",
+        "description": "日记相对目录",
+        "default": "",
+        "hint": "相对于 AstrBot data/workspaces 的目录，例如 工作区名/日记。只读取按 YYYY-MM-DD.md 命名的常规文件。"
+      },
+      "diary_tool": {
+        "type": "string",
+        "description": "写入回执工具名",
+        "default": "",
+        "hint": "可选。仅核对已追加且回读成功的回执，插件不写日记。"
+      },
+      "recall_enabled": {
+        "type": "bool",
+        "description": "与潮笺联动",
+        "default": false,
+        "hint": "两端均需开启。仅提供同一会话的已核验回执与更正线索。"
+      },
+      "recall_plugin": {
+        "type": "string",
+        "description": "潮笺插件 ID",
+        "default": "",
+        "hint": "安装官方公开版时填写 astrbot_plugin_fish_recall。"
+      },
+      "plan_tool": {
+        "type": "string",
+        "description": "计划工具名",
+        "default": "",
+        "hint": "可选。按工具成功回执关联计划，不会自动执行。"
+      },
+      "plan_folder": {
+        "type": "string",
+        "description": "计划相对目录",
+        "default": "",
+        "hint": "相对 data/plugin_data，读取按会话摘要命名的 JSON 数组。留空不读。"
+      }
+    }
+  },
+  "world": {
+    "type": "object",
+    "description": "世界接口",
+    "items": {
+      "world_enabled": {
+        "type": "bool",
+        "description": "启用世界观测",
+        "default": false,
+        "hint": "须配置地址、密钥、状态路径及通知路径。只访问下方指定服务。"
+      },
+      "world_base_url": {
+        "type": "string",
+        "description": "服务根地址",
+        "default": "",
+        "hint": "HTTPS 服务或本机 HTTP，包含版本前缀，不在地址中放密钥。"
+      },
+      "world_api_key": {
+        "type": "string",
+        "description": "访问密钥",
+        "default": "",
+        "hint": "仅用于此服务的 Bearer 认证。配置文件中以明文保存，请保护好访问权限。",
+        "secret": true
+      },
+      "world_state_path": {
+        "type": "string",
+        "description": "状态相对路径",
+        "default": "",
+        "hint": "由服务提供，例如 state。"
+      },
+      "world_notify_path": {
+        "type": "string",
+        "description": "通知相对路径",
+        "default": "",
+        "hint": "由服务提供，例如 notify。"
+      },
+      "world_mcp_server": {
+        "type": "string",
+        "description": "AstrBot MCP 服务器名",
+        "default": "",
+        "hint": "可选。指定后可核验对应 world_* 工具的真实结果。"
+      },
+      "world_roster": {
+        "type": "bool",
+        "description": "允许查询好友名单",
+        "default": false
+      },
+      "world_rest_sync": {
+        "type": "bool",
+        "description": "允许通过 MCP 同步入睡与起床",
+        "default": false,
+        "hint": "开启后可能实际调用 world_do 改变游戏状态。"
+      },
+      "social_kin": {
+        "type": "string",
+        "description": "指定同伴的游戏编号",
+        "default": "",
+        "hint": "可选，仅数字。"
+      },
+      "world_poll_seconds": {
+        "type": "int",
+        "description": "观测间隔（秒）",
+        "default": 60,
+        "slider": {
+          "min": 15,
+          "max": 3600,
+          "step": 1
+        }
+      },
+      "world_wake_output": {
+        "type": "bool",
+        "description": "允许世界唤醒向绑定私聊输出",
+        "default": false,
+        "hint": "手动和自动唤醒均须开启此授权。可能产生普通回复、工具动态或出错信息，与定时主动联系分开控制。"
+      },
+      "world_auto_wake": {
+        "type": "bool",
+        "description": "允许事件与空闲唤醒",
+        "default": false,
+        "hint": "将通知摘要交给绑定会话的模型。仅开放指定的只读观测工具。"
+      },
+      "world_idle_min": {
+        "type": "int",
+        "description": "空闲阈值（分钟）",
+        "default": 30,
+        "slider": {
+          "min": 1,
+          "max": 1440,
+          "step": 1
+        }
+      },
+      "world_gap_min": {
+        "type": "int",
+        "description": "唤醒冷却（分钟）",
+        "default": 15,
+        "slider": {
+          "min": 1,
+          "max": 1440,
+          "step": 1
+        }
+      },
+      "world_day_max": {
+        "type": "int",
+        "description": "每日自动唤醒上限",
+        "default": 12,
+        "slider": {
+          "min": 1,
+          "max": 288,
+          "step": 1
+        }
+      }
+    }
+  },
+  "pairing": {
+    "type": "object",
+    "description": "跨实例联动",
+    "items": {
+      "peer_enabled": {
+        "type": "bool",
+        "description": "启用配对",
+        "default": false,
+        "hint": "仅使用已安装并完成认证的配对插件。更改配对会切换本地档案。"
+      },
+      "peer_plugin": {
+        "type": "string",
+        "description": "配对插件 ID",
+        "default": ""
+      },
+      "peer_session": {
+        "type": "string",
+        "description": "对端私聊会话标识",
+        "default": "",
+        "_special": "umo"
+      },
+      "local_node": {
+        "type": "string",
+        "description": "本机节点 ID",
+        "default": ""
+      },
+      "peer_node": {
+        "type": "string",
+        "description": "对端节点 ID",
+        "default": ""
+      },
+      "peer_panel_share": {
+        "type": "bool",
+        "description": "允许对端查看本机面板",
+        "default": false,
+        "hint": "包括约定、日历、心境、活动与预算等明细。仅供受信任的配对使用，日记需要另行开启。"
+      },
+      "peer_allow_manage": {
+        "type": "bool",
+        "description": "允许经已认证的配对接口远程管理",
+        "default": false,
+        "hint": "可能改变日历、约定或游戏状态。"
+      },
+      "peer_receipts": {
+        "type": "bool",
+        "description": "核对配对插件的送达凭据",
+        "default": false,
+        "hint": "额外只读配对插件的消息数据库和当前私聊的 AstrBot 事件。需与文档描述的表结构一致。"
+      },
+      "peer_database": {
+        "type": "string",
+        "description": "配对数据库文件名",
+        "default": "",
+        "hint": "仅允许配对插件数据目录中的单个 .db 或 .sqlite3 文件。"
+      },
+      "shared_notes": {
+        "type": "bool",
+        "description": "允许交换共同留言与活动摘要",
+        "default": false,
+        "hint": "只有双方都授权后才可使用共同空间。"
+      },
+      "peer_diary": {
+        "type": "bool",
+        "description": "允许配对实例读取日记",
+        "default": false,
+        "hint": "需另行启用本机日记目录。"
+      },
+      "peer_send_tools": {
+        "type": "list",
+        "description": "发送与分享工具名",
+        "default": [],
+        "hint": "用于匹配已送达的转达请求。"
+      },
+      "peer_report_tool": {
+        "type": "string",
+        "description": "向绑定私聊报告的工具名",
+        "default": ""
+      }
+    }
+  },
+  "tools": {
+    "type": "object",
+    "description": "本地工具",
+    "items": {
+      "budget_tool_enabled": {
+        "type": "bool",
+        "description": "允许人格在本机调整模拟预算",
+        "default": false,
+        "hint": "仅调整生活目标，不涉及实际交易。"
+      },
+      "stats_plugin": {
+        "type": "string",
+        "description": "工具统计插件 ID",
+        "default": "",
+        "hint": "仅调用此插件的 tide_counts 接口。"
+      }
+    }
+  },
+  "community": {
+    "type": "object",
+    "description": "只读社区",
+    "items": {
+      "reading_enabled": {
+        "type": "bool",
+        "description": "为独立的社区阅读任务提供只读工具",
+        "default": false,
+        "hint": "需要提供兼容接口的已安装插件。不会自动唤醒或发布内容。"
+      },
+      "reading_plugin": {
+        "type": "string",
+        "description": "只读社区插件 ID",
+        "default": ""
+      },
+      "reading_boards": {
+        "type": "list",
+        "description": "允许阅读的版面",
+        "default": [],
+        "hint": "逐项填写公开版面名称，留空不允许读取。"
+      }
+    }
+  }
+}
