@@ -2,6 +2,17 @@
 
 import asyncio
 
+from astrbot.core.agent.message import TextPart
+
+
+def attach(request, text):
+    """Append a turn-local hint without changing the persona or restored context."""
+    if text:
+        request.extra_user_content_parts = [
+            *(getattr(request, "extra_user_content_parts", None) or []),
+            TextPart(text=text).mark_as_temp(),
+        ]
+
 
 async def generate(provider, messages, max_tokens, timeout=30):
     """Use the explicitly selected AstrBot chat provider, without tools or history."""

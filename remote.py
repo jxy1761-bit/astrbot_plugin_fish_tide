@@ -28,7 +28,7 @@ UNCERTAIN = {"ok": False, "error": "尚未取得对端回执，请刷新核对�
 _SECRET = secrets.token_bytes(32)
 
 
-def valid(data):
+def valid(data, *, world_enabled=None):
     """Restrict commands to the visible Tide controls and exact argument shapes."""
     if not isinstance(data, dict) or data.get("target") != "peer":
         return False
@@ -61,6 +61,12 @@ def valid(data):
         or any(not isinstance(k, str) or len(k) > 24 for k in data["pins"])
     ):
         return False
+    if world_enabled is False and (
+        op in WORLD
+        or op in budget.FIELDS
+        or (op == "layout" and not set(data["pins"]) <= bridge.COMPANION_PINS)
+    ):
+        return False
     return len(json.dumps(data, ensure_ascii=False).encode()) <= 4096
 
 
@@ -73,7 +79,7 @@ def _latest(db):
     ).fetchone()
 
 
-def _ticket(path, stamp, life, pins, paused, last):
+def _ticket(path, stamp, life, pins, paused, last, mode):
     rows = []
     for row in life["items"]:
         if row["kind"] not in ("约定", "串门约定") or row["status"] not in (
@@ -110,6 +116,7 @@ def _ticket(path, stamp, life, pins, paused, last):
         )
     items = [
         str(path.resolve()),
+        mode,
         stamp,
         sorted(rows),
         sorted((r["day"], r["name"]) for r in life["dates"]),
@@ -128,6 +135,9 @@ def describe(path, view):
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='tide_remote_actions'"
         ).fetchone()
         last = _latest(db) if exists else None
+    mode = view["mode"]
+    if mode not in ("纯陪伴", "外部世界"):
+        raise ValueError("Invalid panel mode")
     return {
         "target": "peer",
         "ticket": _ticket(
@@ -135,14 +145,15 @@ def describe(path, view):
             int(time.time()),
             view["life"],
             view["bridge"]["pinned"],
-            view["world_live"].get("paused"),
+            view["world_live"].get("paused") if mode == "外部世界" else None,
             last,
+            mode,
         ),
         "receipt": {"op": last[1], "at": last[2], "status": last[3]} if last else None,
     }
 
 
-def _apply(tide, data, paused):
+def _apply(tide, data, paused, mode):
     now = time.time()
     rid, op = data["request_id"], data["op"]
     digest = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
@@ -166,10 +177,13 @@ def _apply(tide, data, paused):
         if not 0 <= now - stamp <= 180:
             return STALE
         pins = bridge.read(db, "pinned").get("keys", [])
+        if mode == "纯陪伴":
+            pins = [k for k in pins if k in bridge.COMPANION_PINS]
         view = tide.life.snapshot(now, connection=db)
         db.row_factory = None
         if not hmac.compare_digest(
-            data["ticket"], _ticket(tide.store.path, stamp, view, pins, paused, last)
+            data["ticket"],
+            _ticket(tide.store.path, stamp, view, pins, paused, last, mode),
         ):
             return STALE
         if (
@@ -191,7 +205,12 @@ def _apply(tide, data, paused):
                         "error": "对端的预算有变化或输入无效，请刷新核对。",
                     }
             elif op == "layout":
-                ok = bridge.save_pins(tide.store.path, data["pins"], connection=db)
+                ok = bridge.save_pins(
+                    tide.store.path,
+                    data["pins"],
+                    connection=db,
+                    world_enabled=mode == "外部世界",
+                )
             else:
                 ok = tide.life.change(data, now, connection=db)
             if not ok:
@@ -218,12 +237,19 @@ def _finish(path, rid, ok):
 
 async def receive(tide, data, *, service):
     """Commit one local edit or reserve a world request before dispatch."""
+    if not isinstance(data, dict):
+        return {"ok": False, "error": "对端操作参数无效。"}
+    world = tide.config.get("world_enabled") is True
+    mode = "外部世界" if world else "纯陪伴"
+    data = data.copy()
     if (
-        not tide._active()
+        data.pop("mode", None) != mode
+        or tide.config.get("mode") != mode
+        or not tide._active()
         or not tide.config.get("peer_allow_manage")
         or not tide.config.get("peer_panel_share")
         or not tide.space.enabled
-        or not valid(data)
+        or not valid(data, world_enabled=world)
     ):
         return {"ok": False, "error": "不支持的对端操作。"}
     try:
@@ -231,7 +257,7 @@ async def receive(tide, data, *, service):
             raise PermissionError
     except PermissionError:
         return {"ok": False, "error": "未绑定对端。"}
-    ocean = tide.ocean
+    ocean = tide.ocean if world else None
     paused = (
         bool(
             ocean.paused
@@ -243,7 +269,7 @@ async def receive(tide, data, *, service):
         else None
     )
     try:
-        result = await asyncio.to_thread(_apply, tide, data, paused)
+        result = await asyncio.to_thread(_apply, tide, data, paused, mode)
     except (KeyError, ValueError, TypeError, OverflowError):
         return {"ok": False, "error": "对端操作参数无效，请核对。"}
     if result is not None:

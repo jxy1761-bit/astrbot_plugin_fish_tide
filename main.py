@@ -43,6 +43,7 @@ from .life import Life, balance, recall
 from .reader import read_day
 from .settings import profile, settings
 from .tide import ZONE, Tide
+from .generation import attach
 from .world import SOURCE, World
 
 
@@ -55,7 +56,9 @@ class FishTide(Star):
         self.prefix = (
             integrations.world_prefix(config) if config["world_enabled"] else ""
         )
-        self.reason = "请在插件配置中启用潮汐、选择管理员私聊和人格，并检查作息时段。"
+        self.reason = (
+            config["mode_error"] or "请在插件配置中启用潮汐并选择管理员私聊和人格。"
+        )
         self.closed = False
         self.store = None
         from .shared_space import Space
@@ -79,7 +82,9 @@ class FishTide(Star):
         self.thinking = None
         self.rest_epoch = 0
         self.next_review = 0
-        self.world = {"status": "等待游戏状态", "at": 0}
+        self.world = (
+            {"status": "等待游戏状态", "at": 0} if config["world_enabled"] else {}
+        )
         self.world_lock = asyncio.Lock()
         self.ocean = None
         self.next_friends = 0
@@ -171,7 +176,7 @@ class FishTide(Star):
         root.mkdir(parents=True, exist_ok=True)
         path = root / "tide.sqlite3"
         self.store = Tide(path, cfg, time.time())
-        self.life = Life(path, {}, time.time())
+        self.life = Life(path, {}, time.time(), world_enabled=cfg["world_enabled"])
         self.life.plan_folder = cfg["plan_folder"]
         self.life.manual_limit = cfg["manual_limit"]
         self.life.manual_days = cfg["manual_days"]
@@ -191,6 +196,7 @@ class FishTide(Star):
         """Return only current-session outcomes to the enabled memory integration."""
         if (
             not self._active()
+            or not self.config["world_enabled"]
             or not self.config["recall_enabled"]
             or owner != self.store.owner
         ):
@@ -228,7 +234,7 @@ class FishTide(Star):
             return {}
         state = await asyncio.to_thread(self.store.view, time.time())
         view = await self._project(state) if owner and not brief else None
-        return inner.frame(state, view)
+        return inner.frame(state, view, world=self.config["world_enabled"])
 
     async def update_inner(self, state, v):
         """Refresh private experience and affect without touching reply generation."""
@@ -236,11 +242,11 @@ class FishTide(Star):
             return
         t = state["at"]
         scope = self.receipt_scope
-        if scope and t >= self.next_learn:
+        if self.config["world_enabled"] and scope and t >= self.next_learn:
             self.next_learn = t + 900
             try:
                 summary = await asyncio.to_thread(
-                    inner.learn, self.store.path, scope, t
+                    inner.learn, self.store.path, scope, t, world=True
                 )
                 if scope != self.receipt_scope:
                     return
@@ -254,17 +260,18 @@ class FishTide(Star):
             and not self.thinking.done()
         ):
             return
-        observations = inner.signals(state, v)
+        observations = inner.signals(state, v, world=self.config["world_enabled"])
         token = inner.signature(observations)
         if token == self.emotion.get("token") and t - self.emotion["at"] < 3600:
             return
         if not (
-            observations["现实负担档"]
-            or observations["正反馈"]
+            observations.get("压力档")
+            or observations.get("现实负担档")
+            or observations.get("正反馈")
             or observations["最近互动"] != "无近期评价"
             or observations["临期"]
             or observations["待补救"]
-            or observations["请客差额"]
+            or observations.get("请客差额")
         ):
             return
         if not await asyncio.to_thread(inner.attempt, self.store.path, token, t):
@@ -307,10 +314,14 @@ class FishTide(Star):
         if (
             self.emotion
             and 0 <= state["at"] - self.emotion["at"] < 3600
-            and inner.signature(inner.signals(state, v)) == self.emotion["token"]
+            and inner.signature(
+                inner.signals(state, v, world=self.config["world_enabled"])
+            )
+            == self.emotion["token"]
         ):
             v["inner"] = {"at": self.emotion["at"], "words": self.emotion["words"]}
-        v["habits"] = self.lessons
+        if self.config["world_enabled"]:
+            v["habits"] = self.lessons
 
     async def activities_paused(self, owner=None):
         """Pause optional tasks while retaining the physical sleep distinction."""
@@ -328,7 +339,12 @@ class FishTide(Star):
         import sqlite3
         from contextlib import closing
 
-        if not self._active() or owner != self.store.owner or not item:
+        if (
+            not self.config["world_enabled"]
+            or not self._active()
+            or owner != self.store.owner
+            or not item
+        ):
             return
         pattern = re.compile(
             r"(?:我|我会|我答应)?(?:今天|明天|天亮|早上|下午|晚上)?(?:先|就)?(?:去|下楼)?买(?:一[件把辆份张本杯碗个盒只支双条块瓶袋套顶枚束根颗台串包])?(?:自己的)?"
@@ -472,6 +488,7 @@ class FishTide(Star):
                         state.get("_tide_events", ()),
                         roster,
                         facts,
+                        world_enabled=True,
                     )
                     state["_tide_received"] = True
             except Exception as exc:
@@ -636,7 +653,11 @@ class FishTide(Star):
         ):
             return
         revision = self.rest_epoch
-        waiting = await asyncio.to_thread(inner.pending, self.store.path)
+        waiting = (
+            await asyncio.to_thread(inner.pending, self.store.path)
+            if self.config["world_enabled"]
+            else None
+        )
         if waiting and now - waiting["at"] < 180:
             return
         self.next_review = now + 60 * self.config["rest_interval"]
@@ -649,7 +670,6 @@ class FishTide(Star):
         if pid != self.config["persona_id"] or not persona or not persona.get("prompt"):
             return
         facts = {
-            "生活处境": current_view["perspective"]["reason"] if current_view else "",
             "当地时间": datetime.fromtimestamp(now, ZONE).strftime("%H:%M"),
             "平常作息": state["schedule"],
             "身体感受": body["feel"],
@@ -659,12 +679,18 @@ class FishTide(Star):
             "刚醒迷糊（会自行消退，不计入需求）": body["inertia"],
             "整体心境": state["outlook"]["title"],
             "已记录休息分钟": body["minutes"],
-            "游戏身体": self.last_body.get("body")
-            if now - self.last_body.get("at", 0) < 180
-            else None,
             "待办时间": (await asyncio.to_thread(self.life.review, now))["hint"][:1000],
             "记录不足24小时": body["partial"],
         }
+        if self.config["world_enabled"]:
+            facts["生活处境"] = (
+                current_view["perspective"]["reason"] if current_view else ""
+            )
+            facts["游戏身体"] = (
+                self.last_body.get("body")
+                if now - self.last_body.get("at", 0) < 180
+                else None
+            )
         from .generation import generate
 
         content = await generate(
@@ -723,6 +749,7 @@ class FishTide(Star):
                         bridge.reconcile,
                         self.store.path,
                         time.time(),
+                        world_enabled=self.config["world_enabled"],
                         sources=(
                             Path(get_astrbot_data_path()),
                             self.store.owner,
@@ -784,11 +811,39 @@ class FishTide(Star):
 
     @filter.on_llm_request(priority=-2000000)
     async def limit_world(self, event, req):
-        """Restrict plugin-triggered observation to a single read-only tool."""
+        """Keep world capabilities out of companion turns and limit scheduled reads."""
+        scheduled = (
+            getattr(event, "source", None) == "plugin"
+            and getattr(event, "source_id", None) == SOURCE
+        )
+        if scheduled and (not self.config["world_enabled"] or not self._active()):
+            # Drop observation jobs queued before a mode switch.
+            event.stop_event()
+            req.func_tool = ToolSet(tools=[])
+            return
         if (
-            getattr(event, "source", None) != "plugin"
-            or getattr(event, "source_id", None) != SOURCE
+            not self.config["world_enabled"]
+            and self._active()
+            and getattr(event, "unified_msg_origin", None)
+            in {
+                self.store.owner,
+                self.config["peer_session"] if self.space.enabled else "",
+            }
+            and event.get_extra("_trace_persona_id") == self.config["persona_id"]
         ):
+            tools = getattr(getattr(req, "func_tool", None), "tools", ())
+            keep = [
+                t
+                for t in tools
+                if t.name != budget.NAME
+                and not re.fullmatch(
+                    r"mcp__.+__world_(?:now|do|say|go|friends|find|guide)", t.name
+                )
+            ]
+            if len(keep) != len(tools):
+                req.func_tool = ToolSet(tools=keep)
+            return
+        if not scheduled:
             return
         allowed = []
         if (
@@ -951,15 +1006,28 @@ class FishTide(Star):
         data = await request.json()
         if not isinstance(data, dict) or not isinstance(data.get("op"), str):
             return {"ok": False, "error": "操作参数无效"}
+        if not self.config["world_enabled"] and data["op"] not in (
+            "layout",
+            "约定",
+            "添加日期",
+            "移除日期",
+            "修改",
+            "完成",
+            "取消",
+            "确认失约",
+            "补救完成",
+            "撤销失约",
+        ):
+            return {"ok": False, "error": "当前模式不支持此操作。"}
         if any(k in data for k in ("target", "request_id", "ticket")):
             if (
                 not self.space.enabled
                 or not self.config["peer_allow_manage"]
-                or not remote.valid(data)
+                or not remote.valid(data, world_enabled=self.config["world_enabled"])
             ):
                 return {"ok": False, "error": "未开启远程管理或请求参数不正确。"}
             try:
-                return await self.space.service().peer_tide_control(data)
+                return await self.space.control(data)
             except Exception as exc:
                 logger.warning(
                     "Paired Tide receipt unavailable: %s", type(exc).__name__
@@ -978,7 +1046,10 @@ class FishTide(Star):
         if isinstance(data, dict) and data.get("op") == "layout":
             return {
                 "ok": await asyncio.to_thread(
-                    bridge.save_pins, self.store.path, data.get("pins")
+                    bridge.save_pins,
+                    self.store.path,
+                    data.get("pins"),
+                    world_enabled=self.config["world_enabled"],
                 )
             }
         try:
@@ -1216,7 +1287,11 @@ class FishTide(Star):
 
     def feedback(self, owner, key, now, active):
         """Give an isolated world decision a private, non-executable outlook."""
-        if not self._active() or owner != self.store.owner:
+        if (
+            not self.config["world_enabled"]
+            or not self._active()
+            or owner != self.store.owner
+        ):
             return ""
         view = self._balance(key, now, active)
         snapshot = self.store.view(now.timestamp())
@@ -1270,17 +1345,19 @@ class FishTide(Star):
         """Attach a turn-local capability without changing the global registry."""
         tool = reading.bind(self, event)
         if tool:
-            request.system_prompt = (
-                (request.system_prompt or "") + "\n" + reading.NOTICE
-            )
+            attach(request, reading.NOTICE)
         return tool
 
     async def budget_tool(self, event, request, blocked):
         """Offer a personal target on eligible local turns only."""
+        if not self.config["world_enabled"] or not self.config["budget_tool_enabled"]:
+            return None
         return await budget.offer(self, event, request, blocked)
 
     def social_check(self, event, tool, args):
         """Check only the proposed operation; never call any tool here."""
+        if not self.prefix:
+            return ""
         return social.guard_turn(
             self.store.path,
             getattr(self, "social_kin", ""),
@@ -1294,8 +1371,10 @@ class FishTide(Star):
 
     def social_observe(self, event, tool, args, result):
         """Retain typed social evidence after successful dispatch."""
-        if event.unified_msg_origin == self.store.owner and not event.get_extra(
-            "_forum_task"
+        if (
+            self.prefix
+            and event.unified_msg_origin == self.store.owner
+            and not event.get_extra("_forum_task")
         ):
             drive.observed(self, event, tool, args, result)
             social.record(
@@ -1411,7 +1490,11 @@ class FishTide(Star):
 
     def compare_cost(self, owner, key, now, active, cash, reserve):
         """Estimate cost from a live private world tool result."""
-        if self._active() and owner == self.store.owner:
+        if (
+            self.config["world_enabled"]
+            and self._active()
+            and owner == self.store.owner
+        ):
             view = balance(
                 key,
                 now,
@@ -1452,6 +1535,14 @@ class FishTide(Star):
                 self.emotion = {}
                 self.next_learn = 0
             self.receipt_scope = key
+            if not self.config["world_enabled"]:
+                book = await asyncio.to_thread(
+                    bridge.snapshot,
+                    self.store.path,
+                    now.timestamp(),
+                    world_enabled=False,
+                )
+                return {"scope": key, "reward": min(3, book["wins"])}
             items = (
                 await asyncio.to_thread(plans, key, self.config["plan_folder"])
             ).values()
@@ -1475,31 +1566,34 @@ class FishTide(Star):
             return None
         review = await asyncio.to_thread(self.life.review, state["at"], peer)
         view["review"] = {k: v for k, v in review.items() if k != "hint"}
-        view["perspective"] = outlook.describe(view, review, peer=peer)
-        if not peer:
-            self.personalize(state, view)
-        else:
-            view.pop("world_hint", None)
-        view["priority"] = dining.priority(view, review, state["drives"]["stress"])
-        view["choice_cue"] = self._weigh(view, review)
-        view.pop("wage_events", None)
+        world = self.config["world_enabled"]
         d = state["drives"]
-        stress = min(12, view["pressure"] * 3) or -min(3, view["reward"])
-        view.pop("scope", None)
-        if view["extra"]:
-            stress = max(0, stress) + view["extra"]
+        if world:
+            view["perspective"] = outlook.describe(view, review, peer=peer)
+            if peer:
+                view.pop("world_hint", None)
+            view["priority"] = dining.priority(view, review, d["stress"])
+            view["choice_cue"] = self._weigh(view, review)
+            view.pop("wage_events", None)
+        stress = min(12, view.get("pressure", 0) * 3) or -min(3, view["reward"])
+        extra = view.get("extra", 0)
+        if extra:
+            stress = max(0, stress) + extra
         if review["urgency"]:
             stress = max(0, stress) + review["urgency"]
-        confidence = view["steady"] * 2
+        confidence = view.get("steady", 0) * 2
         if review["count"]:
             stress = max(0, stress) + review["penalty"]
             confidence = 0
             d["reflection"] = min(100, d["reflection"] + review["penalty"])
             state["outlook"]["detail"] += "，有尚未补救的失约"
         base = d["stress"]
-        live = stress - view["extra"] - review["penalty"] - review["urgency"]
+        live = stress - extra - review["penalty"] - review["urgency"]
         view["unclamped"] = round(base + stress, 1)
         d["stress"] = max(0, min(100, base + stress))
+        if not peer:
+            self.personalize(state, view)
+        view.pop("scope", None)
         view.update(base_stress=base, live_stress=live, total_stress=d["stress"])
         d["duty"] = min(100, d["duty"] + confidence)
         mood = state["outlook"]
@@ -1519,7 +1613,7 @@ class FishTide(Star):
             mood["detail"] += ("，" if mood["detail"] else "") + (
                 "现实负担还在" if stress > 0 else "近期有些底气"
             )
-        if not peer:
+        if world and not peer:
             lens = view["perspective"]
             if stress or confidence:
                 mood["detail"] += "。" + "。".join(
@@ -1529,8 +1623,9 @@ class FishTide(Star):
             mood["detail"] += (
                 "。此刻主观感受（不代表经历或表达要求）：" + view["inner"]["words"]
             )
+        carry = f"，累计或恢复余压 +{extra}" if world else ""
         view["offset"] = (
-            f"心境压力 {d['stress']:.1f} / 100 · 基础 {base:.1f}，即时 {live:+g}，累计或恢复余压 +{view['extra']}，倒计时 +{review['urgency']:g}，失约 +{review['penalty']:g}。责任感 {confidence:+}。"
+            f"心境压力 {d['stress']:.1f} / 100 · 基础 {base:.1f}，即时 {live:+g}{carry}，倒计时 +{review['urgency']:g}，失约 +{review['penalty']:g}。责任感 {confidence:+}。"
         )
         return view
 
@@ -1539,7 +1634,7 @@ class FishTide(Star):
         owner = state["outlook"]["contacts"]["用户"]
         last = max(self.last_incoming, state.get("last", 0))
         until = max(last + 180, owner["setback"] + 2700, state.get("quiet", 0))
-        shared = inner.frame(state, view)
+        shared = inner.frame(state, view, world=self.config["world_enabled"])
         joy = shared["joy"]
         pressure = shared.get("pressure", 0)
         broken = shared.get("breaches", 0)
@@ -1618,27 +1713,33 @@ class FishTide(Star):
             and event.get_extra("_tide_diary") is True
         ):
             notes = []
-            try:
-                receipts = await asyncio.to_thread(
-                    drive.diary,
-                    self.store.path,
-                    getattr(self, "receipt_scope", None),
-                    time.time(),
-                )
-                if receipts:
-                    notes.append(
-                        "近期可核实的本人操作（可能不全，已记过的不要再写）" + receipts
+            if self.config["world_enabled"]:
+                try:
+                    receipts = await asyncio.to_thread(
+                        drive.diary,
+                        self.store.path,
+                        getattr(self, "receipt_scope", None),
+                        time.time(),
                     )
-            except Exception:
-                logger.warning("Diary evidence unavailable")
-            notes.append(
-                "记录共同经历时，逐项核对谁提议、谁实际操作、谁付款、谁受益。对方说的我指对方；代办、同行不能当作自己执行。凭据不足就保留不确定，不把猜测写成事实。"
-            )
-        if peer and view and view["cash"] is not None:
+                    if receipts:
+                        notes.append(
+                            "近期可核实的本人操作（可能不全，已记过的不要再写）"
+                            + receipts
+                        )
+                except Exception:
+                    logger.warning("Diary evidence unavailable")
+                notes.append(
+                    "记录共同经历时，逐项核对谁提议、谁实际操作、谁付款、谁受益。对方说的我指对方；代办、同行不能当作自己执行。凭据不足就保留不确定，不把猜测写成事实。"
+                )
+            else:
+                notes.append(
+                    "只记录自己能够核实的经历，分清双方做过的事。凭据不足时保留不确定。"
+                )
+        if peer and view and view.get("cash") is not None:
             notes.append(
                 f"自己的钱包{view['cash']}贝，个人储备目标{view['floor']}贝，近24小时工钱{view['income']}贝"
             )
-        if view and (view["pressure"] or view["extra"]):
+        if view and (view.get("pressure") or view.get("extra")):
             notes.extend(x for x in view["notes"] if "压力" in x)
         if review["hint"]:
             if event.get_extra("_forum_task"):
@@ -1652,12 +1753,14 @@ class FishTide(Star):
             return ""
         if event.get_extra("_forum_task"):
             notes = [
-                "目前有生活或互动压力" if view and view["pressure"] else "留意当前心境"
+                "目前有生活或互动压力"
+                if view and view.get("pressure")
+                else "留意当前心境"
             ] + [x for x in notes if x.startswith("有未解决约定")]
         note = (
             "\n[潮汐·本轮内部提醒，不转述、不改变任务权限] "
             + "；".join(notes)
-            + "。只处理当前任务，先核对已有结果，不自动补做、消费或汇报。\n"
+            + "。只处理当前任务，先核对已有结果，不自动补做或汇报。\n"
         )
 
         if owner and not event.get_extra("_forum_task") and hasattr(event, "set_extra"):
@@ -1716,11 +1819,12 @@ class FishTide(Star):
             await self._project(state, peer=True)
         return self.face(state)
 
-    async def paired_snapshot(self, service):
+    async def paired_snapshot(self, service, *, mode=None):
         """Provide a summary only to the registered, authenticated peer service."""
         if (
             not self._active()
             or not self.space.enabled
+            or mode != self.config["mode"]
             or service is not self.space.service()
         ):
             raise PermissionError
@@ -1735,7 +1839,7 @@ class FishTide(Star):
             "available": False,
         }
         data["visits"] = []
-        data["tool_results"] = None
+        data.pop("tool_results", None)
         data["life"].pop("audit", None)
         data["life"]["items"] = [
             r for r in data["life"]["items"] if r.get("kind") in ("约定", "串门约定")
@@ -1772,7 +1876,7 @@ class FishTide(Star):
         if data["balance"]:
             for field in ("scope", "directions", "inner", "habits", "decisions"):
                 data["balance"].pop(field, None)
-        data["world_live"].pop("events", None)
+        data.get("world_live", {}).pop("events", None)
         data["diary_enabled"] = bool(
             data["diary_enabled"] and self.config["peer_diary"]
         )
@@ -1782,22 +1886,25 @@ class FishTide(Star):
             )
         return data
 
-    async def paired_diary(self, service, day):
+    async def paired_diary(self, service, day, *, mode=None):
         """Require separate consent for paired read access."""
         if (
             not self._active()
             or not self.space.enabled
             or not self.config["peer_diary"]
             or not self.config["diary_enabled"]
+            or mode != self.config["mode"]
             or service is not self.space.service()
         ):
             raise PermissionError
-        return await asyncio.to_thread(
+        entry = await asyncio.to_thread(
             read_day,
             Path(get_astrbot_workspaces_path()),
             day,
             self.config["diary_folder"],
         )
+
+        return {**entry, "mode": self.config["mode"]}
 
     async def paired_control(self, service, data):
         """Require the explicitly enabled authenticated service for every edit."""
@@ -1806,6 +1913,7 @@ class FishTide(Star):
             or not self.space.enabled
             or not self.config["peer_allow_manage"]
             or not self.config["peer_panel_share"]
+            or not self.space.matches(data)
             or service is not self.space.service()
         ):
             raise PermissionError
@@ -1856,9 +1964,12 @@ class FishTide(Star):
                 and (kind != "diary" or self.config["peer_diary"])
             ):
                 body = await asyncio.wait_for(
-                    self.space.service().peer_panel(kind, day), 5
+                    self.space.service().peer_panel(
+                        kind, day, mode=self.config["mode"]
+                    ),
+                    5,
                 )
-                if isinstance(body, dict):
+                if self.space.matches(body):
                     if kind == "tide":
                         body = dict(
                             body,
@@ -1897,19 +2008,21 @@ class FishTide(Star):
     async def _snapshot(self):
         state = await asyncio.to_thread(self.store.view, time.time(), True)
         balance_view = await self._project(state)
-        book = await asyncio.to_thread(bridge.snapshot, self.store.path, time.time())
-        if balance_view is not None:
+        world = self.config["world_enabled"]
+        book = await asyncio.to_thread(
+            bridge.snapshot, self.store.path, time.time(), world_enabled=world
+        )
+        if world and balance_view is not None:
             balance_view["decisions"] = [
                 [t, label, s]
                 for k, t, label, s in getattr(self, "_drive_trace", ())
                 if k == getattr(self, "receipt_scope", None)
                 and 0 <= time.time() - t < 86400
             ][-24:][::-1]
-        return {
+        data = {
             **state,
-            "budget": (balance_view or {}).get("budget")
-            or await asyncio.to_thread(budget.snapshot, self.store.path, time.time()),
-            "tool_results": await self._tool_stats(),
+            "mode": self.config["mode"],
+            "mode_notice": self.config["mode_notice"],
             "intentions": await asyncio.to_thread(
                 self._intentions,
                 self.receipt_scope if balance_view else None,
@@ -1925,22 +2038,14 @@ class FishTide(Star):
             ),
             "diary_enabled": self.config["diary_enabled"],
             "world_enabled": bool(self.ocean),
-            "shared": inner.frame(state, balance_view),
+            "shared": inner.frame(state, balance_view, world=world),
             "contact_enabled": bool(
                 self.config.get("contact")
                 and self.outreach.task
                 and not self.outreach.task.done()
             ),
-            "world_rest": self.world.copy(),
             "bridge": book,
             "visits": await asyncio.to_thread(reading.panel, self.store.path),
-            "social": await asyncio.to_thread(
-                social.panel,
-                self.store.path,
-                getattr(self, "social_kin", ""),
-                time.time(),
-            ),
-            "world_live": self.ocean.panel(balance_view, book) if self.ocean else {},
             "balance": balance_view,
             "leisure": self._pace(state, balance_view),
             "life": {
@@ -1948,6 +2053,21 @@ class FishTide(Star):
                 "audit": await asyncio.to_thread(audit_queue.panel, self.store.path),
             },
         }
+
+        if world:
+            data.update(
+                budget=(balance_view or {}).get("budget")
+                or await asyncio.to_thread(
+                    budget.snapshot, self.store.path, time.time()
+                ),
+                tool_results=await self._tool_stats(),
+                world_rest=self.world.copy(),
+                social=await asyncio.to_thread(
+                    social.panel, self.store.path, self.social_kin, time.time()
+                ),
+                world_live=self.ocean.panel(balance_view, book) if self.ocean else {},
+            )
+        return data
 
     async def contact_allowed(self, umo, last):
         """Gate the existing voluntary-contact scheduler without sending messages."""
@@ -2058,6 +2178,7 @@ class FishTide(Star):
             r"(?i)(?:密钥|验证码|账号密码|访问令牌|Bearer\s|api[ _-]?key\b|-----BEGIN [A-Z ]*PRIVATE KEY|\bsk-[A-Za-z0-9_-]{12,})",
             incoming,
         ):
+            event._tide_archive = self.store.path
             event._tide_pending = (source, mid, incoming, channel, now)
         if not self.config["inject_context"]:
             return
@@ -2098,7 +2219,7 @@ class FishTide(Star):
                     "串门提醒",
                     view["priority"],
                 )
-        if source == "串门" and view and view["fresh"]:
+        if source == "串门" and view and view.get("fresh"):
             if view["cash"] is not None:
                 context.append(
                     f"自己现有{view['cash']}贝，储备目标{view['floor']}贝，缺口{view['shortfall']}贝。最近24小时已知工钱{view['income']}贝、支出{view['spent']}贝"
@@ -2126,22 +2247,22 @@ class FishTide(Star):
                 ("上一段互动中" if minutes < 1 else f"约{minutes}分钟前的互动中")
                 + contact["cause"]
             )
-        req.system_prompt = (
-            (req.system_prompt or "")
-            + "\n[当前环境，仅供参考] "
+        note = (
+            "\n[当前环境，仅供参考] "
             + "，".join(part for part in context if part)
             + "。"
         )
         if source == "串门" and view:
             review = await asyncio.to_thread(self.life.review, now, True)
-            req.system_prompt += review["hint"]
-            if view["social"]:
-                req.system_prompt += "\n近期互助事实，不代表欠款或授权：" + json.dumps(
+            note += review["hint"]
+            if view.get("social"):
+                note += "\n近期互助事实，不代表欠款或授权：" + json.dumps(
                     view["social"][-4:], ensure_ascii=False, separators=(",", ":")
                 )
         if (
             source == "用户"
             and view
+            and self.config["world_enabled"]
             and not ability["locked"]
             and re.search(
                 "吃|饿|饱|餐|请客|人情|还礼|招待|款待|请了|喝|饭|午膳|早膳|垫付",
@@ -2149,17 +2270,21 @@ class FishTide(Star):
             )
         ):
             if cue := view.get("dining", {}).get("hint"):
-                req.system_prompt += "\n[自己的餐饮与往来] " + cue + "。"
+                note += "\n[自己的餐饮与往来] " + cue + "。"
         if source == "用户":
             if view and not ability["locked"]:
                 peer_review = await asyncio.to_thread(self.life.review, now, True)
-                req.system_prompt += peer_review["hint"]
+                note += peer_review["hint"]
             if contact.get("focused"):
-                req.system_prompt += "\n重视对方这次实际在意的影响，区分表达边界和责备。若有分歧，分清对方在意的影响、自己能控制的部分和不确定处。真实想法可以不同，不必表演认错、难过或轻松。"
-            req.system_prompt += await asyncio.to_thread(
+                note += "\n重视对方这次实际在意的影响，区分表达边界和责备。若有分歧，分清对方在意的影响、自己能控制的部分和不确定处。真实想法可以不同，不必表演认错、难过或轻松。"
+            note += await asyncio.to_thread(
                 self.life.context, now, focused=contact.get("focused", False)
             )
-            if cid and event.get_extra("_trace_persona_id"):
+            if (
+                self.config["world_enabled"]
+                and cid
+                and event.get_extra("_trace_persona_id")
+            ):
                 path = await asyncio.to_thread(
                     integrations.lines, channel, now, path=self.store.path
                 )
@@ -2170,7 +2295,8 @@ class FishTide(Star):
                 )
                 facts = await asyncio.to_thread(recall, path, incoming, topics, now)
                 if facts:
-                    req.system_prompt += facts
+                    note += facts
+        attach(req, note)
 
     @filter.on_agent_done(priority=100)
     async def finish(self, event, run_context, response):
@@ -2312,6 +2438,11 @@ class FishTide(Star):
             event._tide_plans = getattr(event, "_tide_plans", set()) | {match[1]}
 
     async def _enqueue(self, event):
+        if (
+            not self._active()
+            or getattr(event, "_tide_archive", None) != self.store.path
+        ):
+            return
         if not getattr(event, "_tide_original", None) or not getattr(
             event, "_tide_sent", False
         ):
@@ -2443,11 +2574,12 @@ class FishTide(Star):
             return
         active = []
         settled = []
+        world = self.config.get("world_enabled") is True
         if source in ("用户", "串门"):
             snapshot = await asyncio.to_thread(
                 self.life.snapshot, time.time(), channel=channel
             )
-            if source == "串门":
+            if world and source == "串门":
                 # Only objective categories and dates. Never copy private requests,
                 # identifiers, replies or free-form evidence across channels.
                 for item in snapshot["items"]:
@@ -2514,6 +2646,7 @@ class FishTide(Star):
                             active=active,
                             peer=source == "串门",
                             settled=settled,
+                            world_enabled=world,
                             dispute=dispute,
                             change=change,
                             cap=cap,
@@ -2595,11 +2728,13 @@ class FishTide(Star):
                 "answer": reply,
                 "task": change.get("task", ""),
                 "due": deadline(change.get("due_text", ""), at),
-                "check": social.classify(change.get("check", "人工"), text),
+                "check": social.classify(change.get("check", "人工"), text)
+                if world
+                else change.get("check", "人工"),
                 "target": change.get("target_value", ""),
                 "time_text": change.get("due_text", ""),
             }
-            if info["check"] in social.KINDS or info["check"] == "新增好友":
+            if world and (info["check"] in social.KINDS or info["check"] == "新增好友"):
                 info["category"] = "交流"
                 info["exclude"] = [getattr(self, "social_kin", "")]
             if (

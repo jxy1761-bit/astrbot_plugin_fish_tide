@@ -15,8 +15,13 @@ HEX = re.compile("[a-f0-9]{32}")
 class Book:
     """Each side is the sole authority for its own ordered stream."""
 
-    def __init__(self, path, space, role):
-        self.path, self.space, self.role = path, space, role
+    def __init__(self, path, space, role, *, mode):
+        if mode not in ("纯陪伴", "外部世界"):
+            raise ValueError("Unsupported sharing mode")
+        self.mode = mode
+        # Only explicit world mode may reuse the v1.0 mixed stream key.
+        self.space = space if mode == "外部世界" else digest(space, mode)
+        self.path, self.role = path, role
         self.peer = {"a": "b", "b": "a"}[role]
 
     @contextmanager
@@ -80,7 +85,7 @@ class Book:
             (op == "withdraw") != (not text)
             or len(text) > 360
             or (ref and not HEX.fullmatch(ref))
-            or (op == "withdraw" and ref)
+            or (ref and (op == "withdraw" or self.mode == "纯陪伴"))
         ):
             raise ValueError("正文或引用不符合要求")
         if re.search(
@@ -161,6 +166,7 @@ class Book:
                 (self.space, self.role, cursor[0]),
             ).fetchall()
             return {
+                "mode": self.mode,
                 "more": len(rows) > 40,
                 "changes": [
                     {
@@ -173,7 +179,14 @@ class Book:
 
     def merge(self, packet):
         """Validate one authenticated delta atomically, rejecting forks and gaps."""
-        rows = packet["changes"]
+        if (
+            not isinstance(packet, dict)
+            or packet.get("mode") != self.mode
+            or type(packet.get("more")) is not bool
+            or ("timeline" in packet and self.mode == "纯陪伴")
+        ):
+            raise ValueError("Invalid sharing mode")
+        rows = packet.get("changes")
         if not isinstance(rows, list) or len(rows) > 40:
             raise ValueError("Invalid delta")
         with self._open(True) as db:
@@ -183,6 +196,7 @@ class Book:
                     not isinstance(r, dict)
                     or set(r) != set(FIELDS)
                     or r["op"] not in OPS
+                    or (r["ref"] and self.mode == "纯陪伴")
                     or r["author"] != self.peer
                     or any(
                         type(r[k]) is not int or not 0 < r[k] < 2**53

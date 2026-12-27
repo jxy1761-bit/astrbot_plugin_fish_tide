@@ -46,7 +46,7 @@
       <section id="setup" hidden aria-label="首次配置">
         <div class="welcome">
           <span>尚未启用</span><strong>开启潮汐</strong>
-          <p>绑定会话后，在这里查看心境、作息和约定。</p>
+          <p>默认使用纯陪伴模式。绑定会话后，即可查看心境、作息和约定。</p>
           <span class="toy" aria-hidden="true"></span>
         </div>
         <div class="steps">
@@ -73,12 +73,13 @@
           </div>
         </section>
         <div id="dashboardCaption">
-          <strong>生活总览</strong>
+          <div class="overviewTitle"><strong>生活总览</strong><span id="modeBadge"></span></div>
           <div id="twMode" role="group" aria-label="潮汐视图" hidden>
             <button data-mode="local" aria-pressed="true">本地</button><button data-mode="peer">配对端</button
             ><button data-mode="both">同屏</button>
           </div>
         </div>
+        <p id="modeNotice" role="status" hidden></p>
         <div id="twins"></div>
         <section id="shelf" aria-label="潮汐小组件"></section>
         <dialog id="sheet" aria-labelledby="sheetTitle">
@@ -134,7 +135,18 @@
               <div id="habitRows"></div>
             </details>
           </article>
-          <article class="restCard tideBalance">
+          <article id="companionPressure" class="restCard">
+            <div class="restHead"><strong>心境压力</strong><span id="companionTotal"></span></div>
+            <div class="restStats" id="companionStats"></div>
+            <p>
+              临近约定时，时间压力会随剩余时间变化。已经完成或取消的安排不再计入。证据不足时，约定可先留待复核。
+            </p>
+            <p>
+              确认失约后，临时约定计 2 点，正式约定计 6 点，重要约定计 10 点，合计最多 24
+              点。失约分数不会随时间逐小时增加。补救完成或撤销失约后重新计算。
+            </p>
+          </article>
+          <article id="worldPressure" hidden class="restCard tideBalance">
             <div class="restHead"><strong>生活压力与奖惩</strong><span id="balanceAt"></span></div>
             <div class="restStats" id="balanceStats"></div>
             <div id="horizon" class="restStats"></div>
@@ -214,9 +226,7 @@
                   分钟以内才恢复。交谈造成的损失最多计 4 小时，连续 24
                   小时没有新增损失后到期。自然醒不触发短时限制。
                 </p>
-                <p>
-                  保护期内仍接收回执、保存记忆并同步作息。暂停累计缺钱和失约的小时压力，截止前半小时受影响的约定免罚待核。恢复后不会自动执行当时的请求。
-                </p>
+                <p>休息保护期间，截止前半小时受到影响的约定可免罚待核。恢复后不会自动执行当时的请求。</p>
               </details>
             </section>
           </article>
@@ -275,8 +285,8 @@
               <div id="exchange"></div>
             </details>
             <p>
-              未接受的邀请不入账，赠礼不自动算债。确认失约后暂停压力减免，压力与反思首笔各加 12，再犯加
-              18，每笔每满一小时再加 3，补救或撤销解除，维度上限 100。可撤销误判或确认补救。
+              未接受的邀请不入账，赠礼不自动算债。确认失约后，临时约定计 2 点，正式约定计 6 点，重要约定计 10
+              点，合计最多 24 点。失约分数不会随时间逐小时增加。补救完成或撤销失约后重新计算。
             </p>
           </article>
           <div class="grid even">
@@ -293,6 +303,13 @@
                 <button id="newpromise">＋ 记录约定</button>
               </div>
               <small id="bookCount"></small>
+              <details class="agreementRules">
+                <summary>失约如何计分？</summary>
+                <p>
+                  确认失约后，临时约定计 2 点，正式约定计 6 点，重要约定计 10 点，合计最多 24
+                  点。失约分数不会随时间逐小时增加。补救完成或撤销失约后重新计算。
+                </p>
+              </details>
               <details id="auditBook">
                 <summary id="reviewTitle">登记与补审</summary>
                 <div id="reviewRows"></div>

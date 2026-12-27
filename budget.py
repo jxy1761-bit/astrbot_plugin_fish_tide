@@ -9,6 +9,7 @@ from datetime import datetime
 from astrbot.core.agent.tool import FunctionTool
 
 from . import bridge
+from .generation import attach
 from .tide import ZONE
 
 BASE = 300
@@ -234,10 +235,10 @@ async def offer(tide, event, request, blocked):
     )
     event.set_extra("_tide_budget_bound", tool)
     if getattr(event, "isolated_task", False):
-        request.system_prompt = (
-            (request.system_prompt or "")
-            + "\n"
+        attach(
+            request,
+            "\n"
             + summary(start)
-            + "有自己的近期开销打算时可用 tide_budget 调整近期总目标，随时可结束，是否设定由自己决定。\n"
+            + "有自己的近期开销打算时可用 tide_budget 调整近期总目标，随时可结束，是否设定由自己决定。\n",
         )
     return tool

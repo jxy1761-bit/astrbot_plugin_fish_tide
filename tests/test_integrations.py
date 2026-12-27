@@ -50,10 +50,10 @@ def test_verified_receipts_do_not_cross_scopes_or_count_twice(tmp_path):
 def test_remote_edits_require_current_service_and_are_idempotent(tmp_path):
     path = tmp_path / "tide.sqlite3"
     now = time.time()
-    life = Life(path, {}, now)
+    life = Life(path, {}, now, world_enabled=False)
     service = object()
     tide = SimpleNamespace(
-        config={"peer_allow_manage": False},
+        config={"peer_allow_manage": False, "mode": "纯陪伴", "world_enabled": False},
         _active=lambda: True,
         space=SimpleNamespace(enabled=True, service=lambda: service),
         store=SimpleNamespace(path=path),
@@ -62,10 +62,11 @@ def test_remote_edits_require_current_service_and_are_idempotent(tmp_path):
     )
     view = {
         "life": life.snapshot(now),
-        "bridge": bridge.snapshot(path, now),
-        "world_live": {},
+        "bridge": bridge.snapshot(path, now, world_enabled=False),
+        "mode": "纯陪伴",
     }
     payload = {
+        "mode": "纯陪伴",
         "op": "约定",
         "target": "peer",
         "text": "看书",

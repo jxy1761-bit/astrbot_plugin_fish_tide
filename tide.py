@@ -151,6 +151,7 @@ class Tide:
     relief = 10
 
     def __init__(self, path, config, now):
+        self.world_enabled = config.get("world_enabled") is True
         self.base = {k: config.get("base_" + k, v) for k, v in BASE.items()}
         self.decay = {k: config.get(k + "_half", v) for k, v in HALF_LIFE.items()}
         self.gain = config.get("fatigue_gain", 3)
@@ -185,8 +186,11 @@ class Tide:
                 if data["owner"] != self.owner:
                     raise ValueError("Tide account mismatch")
                 clock = data.get("attention", {})
-                if (clock.get("bed"), clock.get("span")) != (self.bed, self.span):
+                changed = (clock.get("bed"), clock.get("span")) != (self.bed, self.span)
+                if changed:
                     capacity.arrive(data, now, False, "", self.bed, self.span)
+                if changed or data.get("world_enabled") is not self.world_enabled:
+                    data["world_enabled"] = self.world_enabled
                     db.execute(
                         "UPDATE snapshot SET value=? WHERE id=1 AND value=?",
                         (json.dumps(data), row[0]),
@@ -196,6 +200,7 @@ class Tide:
             last = 0
             data = {
                 "owner": self.owner,
+                "world_enabled": self.world_enabled,
                 "drives": drives,
                 "at": now,
                 "last": last,
@@ -255,6 +260,8 @@ class Tide:
         segments = s.setdefault("sleep_spans", [])
         # A confirmed game sleep that spans a long offline gap remains rest until
         # the scheduled dawn. Never credit arbitrary downtime as sleep.
+        if not s.get("world_enabled") and s.get("rest_plan", {}).get("world"):
+            s.pop("rest_plan")
         prior = s.get("rest_plan", {})
         if (
             t - cursor >= 3600
@@ -388,7 +395,11 @@ class Tide:
 
     def sync_mark(self, action, marker, now):
         """Reserve one world transition durably, without changing emotional state."""
-        if not marker or action not in ("sleep", "wake", "observed"):
+        if (
+            not self.world_enabled
+            or not marker
+            or action not in ("sleep", "wake", "observed")
+        ):
             return False
         with closing(sqlite3.connect(self.path, timeout=2)) as db, db:
             db.execute("BEGIN IMMEDIATE")
@@ -686,14 +697,19 @@ class Tide:
             s["capacity"] = capacity.describe(s, s["body"])
             s.pop("attention", None)
             s.pop("owner")
+            s.pop("world_enabled", None)
             s.pop("recent")
             s.pop("peer_relief", None)
             for info in s.get("series", {}).values():
                 info.pop("seen", None)
             s["phase"] = self._phase(s, t)
-            row = db.execute(
-                "SELECT v FROM tide_bridge WHERE k='rest_pending'"
-            ).fetchone()
+            row = (
+                db.execute(
+                    "SELECT v FROM tide_bridge WHERE k='rest_pending'"
+                ).fetchone()
+                if self.world_enabled
+                else None
+            )
             pending = json.loads(row[0]) if row else {}
             s["pending_sleep"] = (
                 pending.get("action") == "sleep" and 0 <= t - pending["at"] < 180

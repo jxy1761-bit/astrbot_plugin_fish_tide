@@ -3086,12 +3086,14 @@ body:has(#sheet[open]) {
 }
 
 @media (min-width: 916px) {
-  #shelf:has([data-card="diary"][hidden]):has([data-card="together"][hidden]) .widget[data-card="promises"] {
+  #shelf[data-world="true"]:has([data-card="diary"][hidden]):has([data-card="together"][hidden])
+    .widget[data-card="promises"] {
     grid-column: span 2;
   }
 }
 @media (max-width: 650px) {
-  #shelf:has([data-card="diary"][hidden]):has([data-card="together"][hidden]) .widget[data-card="promises"] {
+  #shelf[data-world="true"]:has([data-card="diary"][hidden]):has([data-card="together"][hidden])
+    .widget[data-card="promises"] {
     grid-column: span 2;
   }
 }
@@ -3107,5 +3109,104 @@ body:has(#sheet[open]) {
   }
   #lagoon .portrait {
     width: min(28vw, 107px);
+  }
+}
+
+#dashboardCaption {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+.overviewTitle {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+#dashboardCaption #modeBadge,
+.twin .twinHead > span.pairedMode {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 600;
+}
+#dashboardCaption #modeBadge[data-world="true"] {
+  color: var(--foam);
+  background: color-mix(in srgb, var(--foam) 12%, transparent);
+}
+#modeNotice,
+.pairedNotice {
+  margin: 0 0 15px;
+  padding: 12px 16px;
+  border-left: 3px solid #e3a34c;
+  border-radius: 8px 15px 15px 8px;
+  background: color-mix(in srgb, #efb15a 15%, var(--paper));
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+#companionTotal {
+  color: var(--accent);
+  font-size: 18px;
+  font-weight: 600;
+}
+#companionPressure p,
+.agreementRules p {
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--sub);
+}
+.agreementRules {
+  margin: 13px 0;
+}
+.agreementRules summary {
+  font-size: 14px;
+  color: var(--accent);
+  cursor: pointer;
+}
+#companionStats {
+  font-variant-numeric: tabular-nums;
+}
+#companionStats > div {
+  background: var(--soft);
+  padding: 14px;
+  border-radius: 16px;
+}
+#companionStats strong {
+  margin-top: 5px;
+}
+#shelf[data-world="false"]:has([data-card="diary"][hidden]) .widget[data-card="dates"],
+#shelf[data-world="false"]:has([data-card="together"][hidden]) .widget[data-card="dreams"] {
+  grid-column: span 2;
+}
+.twin[data-world="false"] .vitals [data-slot="rest"] {
+  grid-column: span 2;
+}
+@media (min-width: 661px) and (max-width: 915px) {
+  #shelf[data-world="false"] .widget[data-card="dreams"] {
+    grid-column: span 1 !important;
+  }
+}
+@media (max-width: 540px) {
+  #dashboardCaption {
+    row-gap: 10px;
+  }
+  #dashboardCaption #modeBadge {
+    font-size: 11px;
+    padding: 3px 8px;
+  }
+  #dashboardCaption #twMode:not([hidden]) {
+    width: 100%;
+  }
+  #dashboardCaption #twMode button {
+    flex: 1;
+  }
+  .twinHead {
+    flex-wrap: wrap;
   }
 }

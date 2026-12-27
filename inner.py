@@ -24,9 +24,9 @@ def reserve(path, action, at, source):
         bridge.put(db, "rest_pending", {"action": action, "at": at, "source": source})
 
 
-def learn(path, scope, now):
+def learn(path, scope, now, *, world=False):
     """Fold dated outcomes into daily counters. Replaying a day replaces its counts."""
-    if not scope:
+    if not world or not scope:
         return []
     from .integrations import lines
 
@@ -154,20 +154,12 @@ WORDS = "平静 放松 轻快 欢喜 安稳 满足 踏实 宽慰 放心 自豪 �
 LEVEL = ["一点", "有些", "明显", "强烈"]
 
 
-def signals(state, v):
+def signals(state, v, *, world=False):
     """Quantize live inputs. The model receives neither transcripts nor operational IDs."""
     body = state["body"]
     link = state["outlook"]["contacts"]["用户"]
     review = v["review"]
-    return {
-        "储备": "未知"
-        if v["cash"] is None
-        else "未达"
-        if v["shortfall"]
-        else "周转不足"
-        if v["free"] < 0
-        else "有余量",
-        "现实负担档": min(5, int(v["perspective"]["load"] // 10)),
+    values = {
         "开心档": int(state["drives"]["joy"] // 20),
         "睡眠需求档": int(body["need"] // 25),
         "中断": min(3, body["breaks"]),
@@ -176,9 +168,27 @@ def signals(state, v):
         "最近互动": link["cause"] or "无近期评价",
         "待补救": min(3, review["count"]),
         "临期": review["nearest"] is not None and review["nearest"] <= 60,
-        "正反馈": min(3, v["reward"]),
-        "请客差额": max([-3, min(3, sum(a - b for a, b in v["hospitality"].values()))]),
     }
+    if not world:
+        values["压力档"] = int(state["drives"]["stress"] // 20)
+        return values
+    values.update(
+        {
+            "储备": "未知"
+            if v["cash"] is None
+            else "未达"
+            if v["shortfall"]
+            else "周转不足"
+            if v["free"] < 0
+            else "有余量",
+            "现实负担档": min(5, int(v["perspective"]["load"] // 10)),
+            "正反馈": min(3, v["reward"]),
+            "请客差额": max(
+                [-3, min(3, sum(a - b for a, b in v["hospitality"].values()))]
+            ),
+        }
+    )
+    return values
 
 
 def signature(values):
@@ -212,13 +222,16 @@ async def reflect(provider, persona, values):
     """Request a private affect vector, without tools, history or assistant replies."""
     from .generation import generate
 
+    load = "现实负担档" if "现实负担档" in values else "压力档"
     content = await generate(
         provider,
         [
             {"role": "system", "content": persona},
             {
                 "role": "user",
-                "content": "此刻无人来信。依你自己的个性体会当下，允许并存或矛盾。只看下列结构化观测，不推测经历，不做决定，不说台词。开心档0至5，现实负担档0至5，睡眠需求档0至4，越大越高。请客差额正值表示自己请得多。只输出JSON二维数组，按主次选1到3组，每组是[感受词,程度词]。感受可选"
+                "content": f"此刻无人来信。依你自己的个性体会当下，允许并存或矛盾。只看下列结构化观测，不推测经历，不做决定，不说台词。开心档0至5，{load}0至5，睡眠需求档0至4，越大越高。"
+                + ("请客差额正值表示自己请得多。" if "请客差额" in values else "")
+                + "只输出JSON二维数组，按主次选1到3组，每组是[感受词,程度词]。感受可选"
                 + "、".join(WORDS)
                 + "。程度可选"
                 + "、".join(LEVEL)
@@ -243,7 +256,7 @@ def attempt(path, token, now):
         return True
 
 
-def frame(state, view):
+def frame(state, view, *, world=False):
     """Produce a compact status without chats, user identifiers or tool arguments."""
     b = state.get("body", {})
     out = {
@@ -261,12 +274,17 @@ def frame(state, view):
     if view:
         review = view.get("review", {})
         out.update(
-            cash=view.get("cash") if view.get("fresh") else None,
-            wages=view.get("income"),
-            spent=view.get("spent"),
             nearest=review.get("nearest"),
             breaches=review.get("count", 0),
             urgency=review.get("urgency", 0),
+            pressure=review.get("urgency", 0),
+        )
+        if not world:
+            return out
+        out.update(
+            cash=view.get("cash") if view.get("fresh") else None,
+            wages=view.get("income"),
+            spent=view.get("spent"),
             friends_at=view.get("friends_at"),
             work=view.get("working"),
             world_at=view.get("at"),

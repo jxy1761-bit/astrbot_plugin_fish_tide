@@ -263,51 +263,10 @@ function chart() {
   };
   pick(data.length - 1);
 }
-function render(s) {
-  state = s;
-  $("error").hidden = true;
-  $("sheetError").hidden = true;
-  $("notice").textContent = s.demo ? "演示数据" : stamp(s.at).slice(-5) + " 更新";
-  $("date").textContent = stamp(s.at).replace(" ", " 日　").replace("-", " 月 ") + " · 北京时间";
-  const hour = Number(stamp(s.at).slice(6, 8));
-  document.querySelector(".hero").classList.toggle("day", hour >= 7 && hour < 18);
-  const pace = s.leisure;
-  $("tidePace").hidden = !pace || (!pace.gap && !pace.until && !pace.sleep);
-  if (pace)
-    $("tidePace").textContent =
-      "社区阅读 · " +
-      (pace.sleep
-        ? "睡眠暂停"
-        : pace.until
-          ? "静默至 " + stamp(pace.until)
-          : pace.gap
-            ? "同类浏览至少间隔 " + pace.gap + " 分钟，自动分享共用 " + pace.push + " 分钟间隔"
-            : "正常频率");
+function renderWorld(s) {
   const link = s.bridge || {},
-    nap = link.rest || {};
-  const shared = s.shared || {},
-    feeling = s.balance?.inner,
+    shared = s.shared || {},
     patterns = s.balance?.habits || [];
-  $("affectAt").textContent = feeling ? "独立模型 · " + stamp(feeling.at) : "尚无匹配的感受";
-  $("affectWords").replaceChildren(
-    ...(feeling
-      ? feeling.words.split("、").map((x) => el("b", x))
-      : [el("small", "仍按综合心境判断。睡眠中暂停生成，读数变化后旧感受失效。")]),
-  );
-  const readings = [
-    ["睡眠困倦", s.body?.sleepiness == null ? "—" : s.body.sleepiness + " / 100"],
-    ["游戏钱包", shared.cash == null ? "待同步" : shared.cash + " 贝"],
-    ["进行中计划", shared.plans ?? "—"],
-    ["待补救", shared.breaches ?? "—"],
-  ];
-  if (!s.world_enabled) readings.splice(1, 1);
-  $("sharedReadings").replaceChildren(
-    ...readings.map(([name, val]) => {
-      const node = el("div");
-      node.append(el("small", name), el("b", val));
-      return node;
-    }),
-  );
   const check = link.pending?.action ? link.pending : link.confirmed,
     status = check?.action
       ? (check.action === "sleep" ? "入睡" : "醒来") +
@@ -408,11 +367,9 @@ function render(s) {
         .map(([ts, label, n]) => el("p", ts.slice(5) + "　" + label + (n == null ? "" : "　" + n + " 贝"))),
     );
   }
-  $("balanceAt").textContent = !s.world_enabled
-    ? "世界观测未启用"
-    : balance?.at
-      ? (balance.fresh ? "观测于 " : "观测已过期 · ") + stamp(balance.at)
-      : "等待世界状态";
+  $("balanceAt").textContent = balance?.at
+    ? (balance.fresh ? "观测于 " : "观测已过期 · ") + stamp(balance.at)
+    : "等待世界状态";
   $("balanceStats").replaceChildren();
   $("balanceNotes").replaceChildren();
   const outlook = $("perspective"),
@@ -605,6 +562,104 @@ function render(s) {
     if (!live) notes.push("身体或钱包数据不全，缺失部分暂不计分");
     for (const note of notes) $("balanceNotes").append(el("span", note));
   }
+}
+function hasWorld(s) {
+  return s?.world_enabled === true && (s.panelTarget !== "peer" || snapshots.local?.world_enabled === true);
+}
+function snapshot(data, target) {
+  const s = { ...data, panelTarget: target };
+  if (target === "peer") s.display_name = "";
+  // A stale projection can include a wallet summary even after its integration has been switched off.
+  if (!hasWorld(s) && (s.mode === "外部世界" || s.world_live || s.balance?.perspective || s.budget)) {
+    s.outlook = { contacts: s.outlook?.contacts };
+    s.balance = { ...s.balance, inner: null };
+  }
+  return s;
+}
+function modeName(s) {
+  const name = hasWorld(s) ? "外部世界" : "纯陪伴";
+  return s?.mode === name ? s.mode : name;
+}
+function render(s) {
+  const world = hasWorld(s);
+  shelf.dataset.world = String(world);
+  state = s;
+  $("modeBadge").replaceChildren(icon(world ? "globe" : "attachment", 15), modeName(s));
+  $("modeBadge").dataset.world = String(world);
+  $("modeNotice").textContent = String(s.mode_notice || "").trim();
+  $("modeNotice").hidden = !$("modeNotice").textContent;
+  $("worldPressure").hidden = !world;
+  $("companionPressure").hidden = world;
+  $("patterns").hidden = !world;
+  $("restTrace").hidden = !world;
+  $("error").hidden = true;
+  $("sheetError").hidden = true;
+  $("notice").textContent = s.demo ? "演示数据" : stamp(s.at).slice(-5) + " 更新";
+  $("date").textContent = stamp(s.at).replace(" ", " 日　").replace("-", " 月 ") + " · 北京时间";
+  const hour = Number(stamp(s.at).slice(6, 8));
+  document.querySelector(".hero").classList.toggle("day", hour >= 7 && hour < 18);
+  const pace = world && s.leisure;
+  $("tidePace").hidden = !pace || (!pace.gap && !pace.until && !pace.sleep);
+  if (pace)
+    $("tidePace").textContent =
+      "社区阅读 · " +
+      (pace.sleep
+        ? "睡眠暂停"
+        : pace.until
+          ? "静默至 " + stamp(pace.until)
+          : pace.gap
+            ? "同类浏览至少间隔 " + pace.gap + " 分钟，自动分享共用 " + pace.push + " 分钟间隔"
+            : "正常频率");
+  const link = s.bridge || {},
+    nap = (world && link.rest) || {};
+  const shared = s.shared || {},
+    feeling = s.balance?.inner;
+  $("affectAt").textContent = feeling ? "独立模型 · " + stamp(feeling.at) : "尚无匹配的感受";
+  $("affectWords").replaceChildren(
+    ...(feeling
+      ? feeling.words.split("、").map((x) => el("b", x))
+      : [el("small", "仍按综合心境判断。睡眠中暂停生成，读数变化后旧感受失效。")]),
+  );
+  const readings = [
+    ["睡眠困倦", s.body?.sleepiness == null ? "—" : s.body.sleepiness + " / 100"],
+    ...(world ? [["游戏钱包", shared.cash == null ? "待同步" : shared.cash + " 贝"]] : []),
+    world
+      ? ["进行中计划", shared.plans ?? "—"]
+      : [
+          "待办约定",
+          s.life.items.filter((item) => ["约定", "串门约定"].includes(item.kind) && item.status === "待定")
+            .length,
+        ],
+    ["待补救", shared.breaches ?? s.balance?.review?.count ?? "—"],
+  ];
+
+  $("sharedReadings").replaceChildren(
+    ...readings.map(([name, val]) => {
+      const node = el("div");
+      node.append(el("small", name), el("b", val));
+      return node;
+    }),
+  );
+  if (!world) {
+    const balance = s.balance || {},
+      review = balance.review || {};
+    $("companionTotal").textContent = Number(balance.total_stress ?? s.drives.stress).toFixed(1) + " / 100";
+    $("companionStats").replaceChildren(
+      ...[
+        ["基础压力", balance.base_stress ?? s.drives.stress],
+        ["时间压力", review.urgency ?? 0],
+        ["失约压力", review.penalty ?? 0],
+        ["待补救", review.count ?? 0],
+      ].map(([name, value]) => {
+        const cell = el("div");
+        cell.append(
+          el("small", name),
+          el("strong", name === "待补救" ? value + " 项" : Number(value).toFixed(1)),
+        );
+        return cell;
+      }),
+    );
+  } else renderWorld(s);
   const m = s.outlook;
   $("feeling").textContent = m?.title || "等待同步";
   $("texture").textContent = m?.detail?.split("。此刻主观感受")[0] || "";
@@ -703,15 +758,15 @@ function render(s) {
       $("restChoice").textContent =
         nap.reason + " · 入睡 " + stamp(nap.since) + " · 预计起床 " + stamp(nap.end);
     else if (nap.woke) $("restChoice").append(el("div", "上次起床 " + stamp(nap.woke) + " · " + nap.reason));
-    const world = s.world_enabled && s.world_rest;
-    if (world)
+    const worldRest = world && s.world_rest;
+    if (worldRest)
       $("restChoice").append(
         el(
           "div",
           "外部世界 · " +
-            world.status +
-            (world.at
-              ? " · " + stamp(world.at).slice(-5) + (s.at - world.at > 120 ? "（状态已过期）" : "")
+            worldRest.status +
+            (worldRest.at
+              ? " · " + stamp(worldRest.at).slice(-5) + (s.at - worldRest.at > 120 ? "（状态已过期）" : "")
               : ""),
         ),
       );
@@ -884,7 +939,7 @@ function renderBudget(s) {
     n.setAttribute("aria-label", b.cash + " 贝");
     updateNumber(n, String(b.cash), "budgetAmount");
     cash.append(n, el("span", b.fresh ? "贝" : "贝 · 上次记录"));
-  } else cash.append(el("span", s.world_enabled ? "等待钱包同步" : "世界观测未启用"));
+  } else cash.append(el("span", "等待钱包同步"));
   const heroText = el("div", "", "walletText");
   heroText.append(line, cash);
   if (b?.runway != null) {
@@ -957,6 +1012,7 @@ function renderBudget(s) {
   box.append(info);
 }
 function editBudget(op, s, person) {
+  if (!hasWorld(s)) return;
   if (state !== s || busy || saving || pinBusy || s.demo) return;
   const policy = s.budget,
     base = op === "调整储备",
@@ -1103,6 +1159,7 @@ function renderLife(life) {
   const rows = [...life.items].sort((a, b) => (a.info?.due || Infinity) - (b.info?.due || Infinity));
   for (const x of rows) {
     const promise = ["约定", "串门约定"].includes(x.kind);
+    if (!hasWorld(state) && !promise && !["梦境", "分享"].includes(x.kind)) continue;
     if (!promise && $("kind").value !== "全部" && $("kind").value !== x.kind) continue;
     const actions =
       promise && ["待定", "失约", "待复核"].includes(x.status)
@@ -1216,12 +1273,11 @@ function edit(op, x = {}) {
 }
 $("newday").onclick = () => edit("添加日期");
 $("newpromise").onclick = () => edit("约定");
-const readDiary = (() => {
+const diary = (() => {
   "use strict";
   const $ = (id) => document.getElementById("j-" + id);
   const page = document.getElementById("j-entry");
-  let owner = "",
-    serial = 0,
+  let serial = 0,
     entry = {},
     raw = false,
     hits = [],
@@ -1273,7 +1329,7 @@ const readDiary = (() => {
     $("find").disabled = $("raw").disabled = busy || !entry.date;
   }
   async function load(date = "") {
-    if (busy) return;
+    if (busy || !state || !isAvailable("diary", state)) return;
     const ticket = ++serial,
       remote = peerRead();
     busy = true;
@@ -1285,6 +1341,7 @@ const readDiary = (() => {
     try {
       const bridge = window.AstrBotPluginView;
       await bridge.ready();
+      if (ticket !== serial) return;
       const data = remote
         ? await bridge.apiGet("paired", { diary: "1", date })
         : await bridge.apiGet("day", { date });
@@ -1333,8 +1390,7 @@ const readDiary = (() => {
   };
   $("jump").onclick = jump;
 
-  document.getElementById("sheet").addEventListener("close", () => {
-    owner = "";
+  function clear() {
     serial++;
     busy = false;
     entry = {};
@@ -1344,22 +1400,19 @@ const readDiary = (() => {
     $("find").value = "";
     $("name").textContent = "潮间日记";
     $("days").replaceChildren();
+    $("count").textContent = $("hits").textContent = "";
+    $("raw").textContent = "看原文";
+    $("jump").disabled = true;
     page.replaceChildren();
-  });
-  return () => {
-    if (owner !== focusRole) {
-      owner = focusRole;
-      serial++;
-      busy = false;
-      entry = {};
-      hits = [];
-      index = -1;
-      raw = false;
-      $("name").textContent = fish[owner] + "的日记";
-      $("days").replaceChildren();
-      page.replaceChildren();
-    }
-    return load(entry.date);
+    controls();
+  }
+  return {
+    clear,
+    open() {
+      clear();
+      $("name").textContent = fish[focusRole] + "的日记";
+      return load();
+    },
   };
 })();
 paths.expand = "M14 4H20V10M20 4L13 11M4 14V20H10M4 20L11 13";
@@ -1374,7 +1427,7 @@ const folded = { stress: "joy", drives: "joy", talk: "mood", lessons: "promises"
 const groups = {
   joy: [
     ["开心趋势", container("joy")],
-    ["生活压力", container("balanceStats")],
+    ["心境压力", $("companionPressure"), $("worldPressure")],
     ["心境各维度", container("drives")],
   ],
   mood: [
@@ -1522,7 +1575,8 @@ function oceanControls(panel, w, s) {
         if (!button.dataset.confirm) {
           button.dataset.confirm = String(Date.now());
           button.textContent = "确认唤醒";
-          note.textContent = "会触发" + fish[role] + "的一次观测，可能向绑定私聊发送回复、工具动态或错误提示。再次点击确认。";
+          note.textContent =
+            "会触发" + fish[role] + "的一次观测，可能向绑定私聊发送回复、工具动态或错误提示。再次点击确认。";
           setTimeout(() => {
             if (button.dataset.confirm && !saving) {
               delete button.dataset.confirm;
@@ -1777,9 +1831,13 @@ const sharedPane = el("section", "", "sharedPane");
 const sharedNames = { local: "本地", peer: "配对端", together: "共同记录", unread: "未读" };
 const beijingToday = () => new Date(Date.now() + 28800000).toISOString().slice(0, 10);
 let sharedTicket = 0;
-sheet.addEventListener("close", () => {
+function clearReading() {
+  diary.clear();
   sharedTicket++;
   sharedPane.replaceChildren();
+}
+sheet.addEventListener("close", () => {
+  if (!sheet.open) clearReading();
 });
 function openShared() {
   const tabs = el("div", "", "sharedTabs"),
@@ -1818,7 +1876,9 @@ function openShared() {
   dates.append(prev, date, after, refresh);
   pages.append(back, status, more);
   stateLabel.setAttribute("role", "status");
+  const world = hasWorld(state);
   for (const [key, label] of Object.entries(sharedNames)) {
+    if (!world && !["together", "unread"].includes(key)) continue;
     const tab = btn(label, () => {
       view = key;
       loadPage(0);
@@ -1892,8 +1952,9 @@ function openShared() {
           ? sharedNames[data.local] + "有 " + data.unread + " 条未读" + (inbox ? " · 跨日期" : "")
           : "仅展示能核实的部分活动");
       if (log && data.online === false) stateLabel.textContent += " · 仅显示已保存的版本";
-      list.replaceChildren(...data.rows.map(entry));
-      if (!data.rows.length)
+      const visibleRows = world ? data.rows : data.rows.filter((r) => !r.actor);
+      list.replaceChildren(...visibleRows.map(entry));
+      if (!visibleRows.length)
         list.append(
           empty(
             !log && data.online === false
@@ -1924,8 +1985,8 @@ const blocks = [
   ["mood", "心境与互动", "attachment", "#df7799", []],
   ["rest", "睡眠与行动", "moon", "#566cdb", [container("restWindow")]],
   ["money", "预算与收支", "wallet", "#1a9a80", [container("ledger")]],
-  ["promises", "约定与经历", "list", "#5279d8", []],
-  ["together", "一起生活", "bubble", "#7c83ed", [sharedPane]],
+  ["promises", "约定记录", "list", "#5279d8", []],
+  ["together", "共同留言", "bubble", "#7c83ed", [sharedPane]],
   ["diary", "潮间日记", "book", "#a26944", [$("diaryPane")]],
   ["dates", "纪念日", "calendar", "#d36081", [container("dates")]],
   ["dreams", "梦境与分享", "waves", "#5871ba", [container("life")]],
@@ -2009,8 +2070,14 @@ sheet.addEventListener("cancel", (e) => {
 let pinned = [],
   pinBusy = false;
 function readPins(val) {
-  if (!Array.isArray(val)) return;
-  const next = [...new Set(val.map((k) => folded[k] || k).filter((k) => parts.has(k)))];
+  if (!Array.isArray(val)) val = [];
+  const next = [
+    ...new Set(
+      val
+        .map((k) => (hasWorld(state) ? folded[k] || k : k))
+        .filter((k) => parts.has(k) && isAvailable(k, state)),
+    ),
+  ];
   if (next.join(",") !== pinned.join(",")) {
     pinned = next;
     reorder();
@@ -2039,6 +2106,7 @@ function pinLabel(key) {
   $("pin").title = on ? "取消置顶" : "在总览置顶";
 }
 function showCard(key) {
+  if (!state || !isAvailable(key, state)) return;
   const block = parts.get(key);
   for (const part of parts.values()) part.detail.hidden = part !== block;
   sheet.dataset.current = key;
@@ -2052,16 +2120,18 @@ function showCard(key) {
   tabs.hidden = !groups[key];
   if (groups[key]) {
     groups[key].forEach(([name], i) => {
+      if (key === "promises" && i === 1 && !hasWorld(state)) return;
       const tab = el("button", name);
       tab.type = "button";
       tab.onclick = () => selectGroup(key, i);
       tabs.append(tab);
     });
+    tabs.hidden = tabs.childElementCount < 2;
     selectGroup(key, 0);
   }
   if (key === "money") $("ledger").closest("details").open = true;
   if (key === "together") openShared();
-  if (key === "diary") readDiary();
+  if (key === "diary") diary.open();
   if (worldPanels[key]) {
     oceanFilter = "全部";
     oceanDetail(key, state);
@@ -2100,7 +2170,7 @@ for (const [key, name, symbol, color, panels] of blocks) {
     const pair = el("span", "", "pulsePair");
     for (const [code, label] of [
       ["joy", "开心"],
-      ["stress", "生活压力"],
+      ["stress", "心境压力"],
     ]) {
       const box = el("span", "", "pulseBox " + code),
         val = code === "joy" ? number : el("strong");
@@ -2121,7 +2191,15 @@ for (const [key, name, symbol, color, panels] of blocks) {
 }
 reorder();
 $("pin").onclick = async () => {
-  if (!canControl(state) || saving || busy || pinBusy) return;
+  if (
+    !sheet.open ||
+    !canControl(state) ||
+    saving ||
+    busy ||
+    pinBusy ||
+    !isAvailable(sheet.dataset.current, state)
+  )
+    return;
   const view = state;
   const k = sheet.dataset.current,
     previous = pinned;
@@ -2133,13 +2211,16 @@ $("pin").onclick = async () => {
   try {
     if (sdk) {
       const r = await submitControl(sdk, { op: "layout", pins: next }, view);
+      if (state !== view) return;
       if (!r?.ok) throw Error("未能保存置顶顺序");
       if (view.bridge) view.bridge.pinned = next;
       if (isPeer(view)) await load();
     } else throw Error("需要从 AstrBot 面板修改置顶顺序");
   } catch (e) {
-    readPins(previous);
-    fail(e.message || "置顶未保存，请刷新核对");
+    if (state === view) {
+      readPins(previous);
+      fail(e.message || "置顶未保存，请刷新核对");
+    }
   } finally {
     pinBusy = false;
     $("pin").disabled = false;
@@ -2163,17 +2244,17 @@ function isAvailable(key, s) {
     );
   if (key === "diary")
     return s.diary_enabled === true && (!isPeer(s) || snapshots.local?.peer_diary === true);
-  if (worldPanels[key]) return s.world_enabled === true;
+  if (key === "money" || worldPanels[key]) return hasWorld(s);
   return true;
 }
 function drawCards(s) {
   for (const [key, part] of parts) part.card.hidden = !isAvailable(key, s);
-  $("restTrace").hidden = !s.world_enabled;
+
   $("peerTone").hidden = !s.peer_enabled;
   $("pin").hidden = !canControl(s);
   $("attentionPanel").hidden = !s.body?.quality;
   if (sheet.open && !isAvailable(sheet.dataset.current, s)) sheet.close();
-  if (!pinBusy) readPins(s.bridge?.pinned || []);
+  readPins(s.bridge?.pinned || []);
   if (firstDraw) {
     firstDraw = false;
     [...parts.values()].forEach(({ card }, i) =>
@@ -2239,7 +2320,9 @@ function drawCards(s) {
   panel.querySelector(".pressureTrack i").style.width = (Number(drivers.stress) || 0) + "%";
   panel.querySelector(".pressureCaption").textContent = b.review?.count
     ? b.review.count + " 项待补救"
-    : "压力与奖惩";
+    : hasWorld(s)
+      ? "压力与奖惩"
+      : "当前压力";
   const meters = Object.entries(s.names).filter(([k]) => !["joy", "stress", "fatigue"].includes(k));
   panel.querySelector(".pulseGrid").replaceChildren(
     ...meters.map(([key, label]) => {
@@ -2256,7 +2339,7 @@ function drawCards(s) {
     "aria-label",
     "心境与压力，开心 " +
       drivers.joy.toFixed(1) +
-      "，生活压力 " +
+      "，心境压力 " +
       stress +
       "，" +
       meters.map(([k, n]) => n + " " + number(drivers[k])).join("，"),
@@ -2273,9 +2356,7 @@ function drawCards(s) {
     "睡眠困倦 " + number(sleepy) + restriction,
     sleepy,
   );
-  if (!s.world_enabled)
-    show("money", "预算管理", "基础储备 " + (s.budget?.floor ?? "—") + " 贝 · 世界观测未启用");
-  else
+  if (hasWorld(s))
     show(
       "money",
       b.fresh && b.cash != null ? b.cash + " 贝" : "待同步",
@@ -2315,14 +2396,15 @@ function drawCards(s) {
     );
   const n = (b.habits || []).filter((x) => x.stable).length;
   const tag = parts.get("promises").viz;
-  tag.textContent = n + " 项经验可参考";
+  tag.hidden = !hasWorld(s);
+  tag.textContent = hasWorld(s) ? n + " 项经验可参考" : "";
   parts
     .get("promises")
     .card.setAttribute(
       "aria-label",
       parts.get("promises").card.getAttribute("aria-label") + "，" + tag.textContent,
     );
-  show("together", "翻开共同记录", "双方的生活 · 按日查看");
+  show("together", "翻开共同记录", "查看留言与未读内容");
   show("diary", "翻阅日记", "按日期查找 · 只读");
   show(
     "dates",
@@ -2330,9 +2412,9 @@ function drawCards(s) {
     dates.length ? dates[0].day + " · " + dates[0].name : "添加特别的日子",
   );
   show("dreams", dreams.length + " 条梦境", shares.length + " 条分享记录");
-  for (const [key, values] of Object.entries(oceanSummary(s))) show(key, ...values);
+  if (hasWorld(s)) for (const [key, values] of Object.entries(oceanSummary(s))) show(key, ...values);
 
-  if (sheet.open && worldPanels[sheet.dataset.current]) oceanDetail(sheet.dataset.current, s);
+  if (hasWorld(s) && sheet.open && worldPanels[sheet.dataset.current]) oceanDetail(sheet.dataset.current, s);
   if (s.contact_enabled === false) $("contact").replaceChildren(icon("bubble", 16), "主动私聊已关闭");
 }
 
@@ -2359,7 +2441,9 @@ function brief(role, s) {
     ),
     el("small", s ? stamp(s.at).slice(-5) + " 更新" : pending.has(role) ? "连接中…" : "暂未连接"),
   );
+  if (s) head.append(el("span", modeName(s), "pairedMode"));
   box.append(head);
+  if (s?.mode_notice) box.append(el("p", s.mode_notice, "pairedNotice"));
   if (!s) {
     box.append(
       el(
@@ -2381,7 +2465,7 @@ function brief(role, s) {
   const soon = Math.min(...todos.map((x) => x.info?.due || Infinity));
   const recent = combined(s.events)[0];
   const cards = {
-    ...oceanSummary(s),
+    ...(hasWorld(s) ? oceanSummary(s) : {}),
     joy: [
       "开心 " + d.joy.toFixed(1) + "　压力 " + Math.round(d.stress),
       Object.entries(s.names)
@@ -2408,8 +2492,8 @@ function brief(role, s) {
       "睡眠困倦 " + (sleepy ?? "—") + (s.capacity?.locked ? " · 工具暂停" : ""),
       [sleepy],
     ],
-    money: !s.world_enabled
-      ? ["预算管理", "基础储备 " + (s.budget?.floor ?? "—") + " 贝 · 世界观测未启用"]
+    money: !hasWorld(s)
+      ? []
       : [
           b.fresh && b.cash != null ? b.cash + " 贝" : "待同步",
           (b.runway != null ? "目标 " + b.runway + " · " : "") +
@@ -2429,9 +2513,9 @@ function brief(role, s) {
           ? "最近截止 " + stamp(soon)
           : "暂无临期约定",
       null,
-      (b.habits || []).filter((x) => x.stable).length + " 项经验可参考",
+      hasWorld(s) ? (b.habits || []).filter((x) => x.stable).length + " 项经验可参考" : "",
     ],
-    together: ["共同记录", "按日查看双方活动"],
+    together: ["共同记录", "查看留言与未读内容"],
     diary: ["翻阅日记", "按日期查找 · 只读"],
     dates: [dates.length + " 个日子", dates.length ? dates[0].day + " · " + dates[0].name : "尚无纪念日"],
     dreams: [
@@ -2444,7 +2528,8 @@ function brief(role, s) {
     personal = el("div", "", "menuSet"),
     world = el("div", "", "menuSet");
   grid.append(primary, el("h3", "生活手记"), personal);
-  if (s.world_enabled) grid.append(el("h3", "世界观测"), world);
+  box.dataset.world = String(hasWorld(s));
+  if (hasWorld(s)) grid.append(el("h3", "世界观测"), world);
   for (const [key, title, sym, tone] of blocks) {
     if (!isAvailable(key, s)) continue;
     const [value, note, rates, footer] = cards[key],
@@ -2482,17 +2567,80 @@ function brief(role, s) {
   box.append(grid);
   return box;
 }
+// Drop mode-specific values and invalidate pending reads before a new snapshot can be displayed.
+function clearView() {
+  for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
+  transition?.cancel();
+  transition = null;
+  closing = false;
+  clearReading();
+  state = null;
+  readPins([]);
+  pinLabel("");
+  oceanFilter = "全部";
+  delete sheet.dataset.current;
+  for (const id of ["edit", "budgetEdit"]) {
+    const form = $(id).querySelector("form");
+    form.onsubmit = null;
+    form.reset();
+  }
+  $("budgetAmount").oninput = null;
+  $("estimate").removeAttribute("aria-label");
+  $("navigatorBox").querySelector("input").value = "";
+  $("navigatorBox").querySelector("[data-nav-list]").replaceChildren();
+  for (const key of ["money", ...Object.keys(worldPanels)]) {
+    const { card, number, sub, viz } = parts.get(key);
+    card.hidden = true;
+    card.removeAttribute("aria-label");
+    sub.removeAttribute("title");
+    for (const item of [number, sub, viz]) item.replaceChildren();
+  }
+  $("patterns").open = false;
+  $("worldPressure").hidden = true;
+  $("twins").replaceChildren();
+  for (const id of [
+    "sheetTitle",
+    "groups",
+    "companionStats",
+    "companionTotal",
+    "modeNotice",
+    "modeBadge",
+    "estimate",
+    "picks",
+    "budgetTitle",
+    "budgetExplain",
+    "budgetAmountLabel",
+    "confirm",
+    "editTitle",
+    "balanceAt",
+    "habitCount",
+    "restTrace",
+    "habitRows",
+    "bridgeStatus",
+    "worldEvidence",
+    "ledger",
+    "exchange",
+    "dining",
+    "walletBudget",
+    "accountability",
+    "balanceNotes",
+    "balanceStats",
+    "horizon",
+    "drive",
+    "perspective",
+    "tidePace",
+    "balanceFocus",
+  ])
+    $(id).replaceChildren();
+  for (const panel of Object.values(worldPanels)) panel.replaceChildren();
+}
 function paint() {
   const both = mode === "both";
   $("twMode").hidden = !snapshots.local?.peer_enabled;
   if (!sheet.open && !both) focusRole = mode;
   const chosen = snapshots[focusRole],
     s = chosen || (both && !sheet.open ? snapshots.local || snapshots.peer : null);
-  if (sheet.open && !chosen) {
-    sheet.close();
-    closing = false;
-    transition?.cancel();
-  }
+  if (!s && state) clearView();
   document.body.classList.toggle("peerRead", isPeer(s) && !canControl(s));
   controlNote(s);
   $("view").hidden = false;
@@ -2510,7 +2658,9 @@ function paint() {
   document.querySelector(".hero").hidden = !s;
   if (s) {
     render(s);
+    $("modeBadge").hidden = both;
     if (both) {
+      $("modeNotice").hidden = true;
       $("phase").textContent = "双方近况";
       $("wakes").textContent = "同屏";
       for (const [id, k] of [
@@ -2531,7 +2681,12 @@ function paint() {
       }
       $("notice").textContent = Object.values(snapshots).filter(Boolean).length + " / 2 已同步";
     } else $("wakes").textContent = fish[mode] + " · " + $("wakes").textContent;
-  } else $("notice").textContent = pending.size ? "同步中" : "未同步";
+  } else {
+    $("modeBadge").hidden = true;
+    $("modeNotice").hidden = true;
+    $("notice").textContent = pending.size ? "同步中" : "未同步";
+  }
+  if ($("navigatorBox").open) $("navigatorBox").querySelector("input").dispatchEvent(new Event("input"));
   for (const btn of $("twMode").children) btn.setAttribute("aria-pressed", String(btn.dataset.mode === mode));
 }
 for (const btn of $("twMode").children)
@@ -2540,6 +2695,7 @@ for (const btn of $("twMode").children)
     mode = btn.dataset.mode;
     focusRole = mode === "both" ? "local" : mode;
     limit = 10;
+    if (mode === "local") delete snapshots.peer;
     paint();
     if (mode !== "local") load();
   };
@@ -2560,37 +2716,49 @@ async function load() {
     const response = await api.apiGet("state");
     const local = response?.data ?? response;
     if (local?.configured === false || local?.ok === false) {
-      for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
+      clearView();
       delete snapshots.local;
       delete snapshots.peer;
       mode = focusRole = "local";
-      state = null;
       $("error").hidden = true;
       $("view").hidden = true;
       $("setup").hidden = false;
-      $("setupStatus").textContent = local.error || "";
+      $("setupStatus").textContent = [local.error, local.mode_notice].filter(Boolean).join(" ");
       $("notice").textContent = "待配置";
       return;
     }
     if (!local?.portrait || !local.life || !local.drives) throw Error("暂时无法取得状态，请稍后刷新。");
     $("setup").hidden = true;
-    snapshots.local = { ...local, panelTarget: "local" };
+    const changed = snapshots.local && hasWorld(snapshots.local) !== hasWorld(local);
+    if (changed) {
+      clearView();
+      delete snapshots.peer;
+      if (mode === "both") focusRole = "local";
+    }
+    snapshots.local = snapshot(local, "local");
     fish.local =
       String(local.display_name || "本地")
         .trim()
         .slice(0, 24) || "本地";
-    if (!local.peer_enabled) {
+    if (!local.peer_enabled || mode === "local") {
       if (focusRole === "peer" && sheet.open) sheet.close();
       mode = focusRole = "local";
       delete snapshots.peer;
     } else if (mode !== "local") {
       pending.add("peer");
+      if (changed) paint();
       try {
         const result = await api.apiGet("paired");
         const obj = result?.data ?? result;
         const peer = obj?.online && obj.view;
-        if (!peer?.portrait || !peer.life || !peer.drives) throw Error("Unavailable");
-        snapshots.peer = { ...peer, panelTarget: "peer", display_name: "" };
+        if (
+          !peer?.portrait ||
+          !peer.life ||
+          !peer.drives ||
+          (local.world_enabled === true) !== (peer.world_enabled === true)
+        )
+          throw Error("Unavailable");
+        snapshots.peer = snapshot(peer, "peer");
       } catch {
         delete snapshots.peer;
       } finally {
@@ -2599,10 +2767,10 @@ async function load() {
     }
     paint();
   } catch {
-    for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
-    state = null;
+    clearView();
     delete snapshots.local;
     delete snapshots.peer;
+    mode = focusRole = "local";
     $("view").hidden = true;
     $("setup").hidden = true;
     fail("读取失败，请确认已用管理员账号打开 AstrBot 面板，然后刷新。");

@@ -13,9 +13,11 @@ from astrbot.core.message.message_event_result import (
     ResultContentType,
 )
 from astrbot.core.provider.entities import LLMResponse, ProviderRequest
+from astrbot_plugin_fish_tide import bridge, capacity, integrations
 from astrbot_plugin_fish_tide.contact import _clock
 from astrbot_plugin_fish_tide.main import FishTide
 from astrbot_plugin_fish_tide.reader import read_day
+from astrbot_plugin_fish_tide.world import World
 
 OWNER = "demo:FriendMessage:owner"
 BOUND = dict(enabled=True, owner_session=OWNER, persona_id="local")
@@ -84,7 +86,7 @@ async def test_defaults_and_invalid_bindings_are_inert(tmp_path, monkeypatch):
         {"binding": {**BOUND, "enabled": False}},
         {"binding": {**BOUND, "owner_session": "demo:GroupMessage:owner"}},
         {"binding": {**BOUND, "owner_session": "demo:FriendMessage:other"}},
-        {"binding": BOUND, "schedule": {"wake": "06:15"}},
+        {"binding": {**BOUND, "mode": "外部世界"}},
     ):
         plugin = FishTide(Host(), cfg)
         await plugin.initialize()
@@ -140,7 +142,9 @@ async def test_only_matching_private_delivery_is_analyzed(tmp_path, monkeypatch)
             )
             req = ProviderRequest(conversation=NS(cid="chat"))
             await plugin.arrive(event, req)
-            assert "当前环境" in req.system_prompt
+            assert not req.system_prompt
+            assert req.extra_user_content_parts[-1]._no_save
+            assert "当前环境" in req.extra_user_content_parts[-1].text
             text = result.get_plain_text().strip() if mid == 1 else "完整回复"
             await plugin.sent(event)
             await plugin.finish(
@@ -181,21 +185,21 @@ async def test_sharing_excludes_private_context(tmp_path, monkeypatch):
     await plugin.initialize()
     try:
         with pytest.raises(PermissionError):
-            await plugin.paired_snapshot(host.service)
+            await plugin.paired_snapshot(host.service, mode="纯陪伴")
         plugin.config["peer_panel_share"] = True
         assert plugin.life.change({"op": "约定", "text": "去看海"}, time.time())
         with closing(sqlite3.connect(plugin.store.path)) as db, db:
             db.execute(
                 "UPDATE agreement_info SET info=json_set(info,'$.answer','private-answer','$.request','private-request')"
             )
-        view = await plugin.paired_snapshot(host.service)
+        view = await plugin.paired_snapshot(host.service, mode="纯陪伴")
         assert view["life"]["items"] and "scope" not in view["balance"]
         assert not any(
             k in json.dumps(view)
             for k in ("private-answer", "private-request", "local-only")
         )
         with pytest.raises(PermissionError):
-            await plugin.paired_diary(host.service, "")
+            await plugin.paired_diary(host.service, "", mode="纯陪伴")
     finally:
         await plugin.terminate()
 
@@ -265,3 +269,118 @@ def test_peer_effect_uses_configured_window_and_hourly_limit(tmp_path):
     assert (second["peer_factor"], second["relief"]) == (0.4, 0.15)
     assert apply("串门", 1200, "F")["relief"] == 0
     assert apply("串门", 4400, "P")["relief"] == 0.30
+
+
+@pytest.mark.asyncio
+async def test_partial_schedule_only_disables_fixed_sleep(tmp_path, monkeypatch):
+    monkeypatch.setenv("ASTRBOT_ROOT", str(tmp_path))
+    plugin = FishTide(Host(), {"binding": BOUND, "schedule": {"wake": "06:15"}})
+    await plugin.initialize()
+    try:
+        state = await plugin._snapshot()
+        assert state["mode"] == "纯陪伴" and state["schedule"] == "未设置"
+        assert "固定作息" in state["mode_notice"]
+        assert plugin.life.change({"op": "约定", "text": "一起读书"}, time.time())
+        with closing(sqlite3.connect(plugin.store.path)) as db:
+            assert capacity.windows(db, time.time() + 7200) == []
+    finally:
+        await plugin.terminate()
+
+
+@pytest.mark.asyncio
+async def test_switch_never_reads_world_archive_even_with_old_flags(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("ASTRBOT_ROOT", str(tmp_path))
+    monkeypatch.setattr(World, "start", lambda self: None)
+    config = {
+        "binding": dict(BOUND, mode="外部世界"),
+        "world": dict(
+            world_enabled=True,
+            world_base_url="https://example.invalid",
+            world_api_key="demo",
+            world_state_path="state",
+            world_notify_path="feed",
+            world_mcp_server="sample",
+            world_auto_wake=True,
+            world_wake_output=True,
+        ),
+        "tools": {"budget_tool_enabled": True},
+        "journal": {
+            "diary_enabled": True,
+            "diary_folder": "world-notes",
+            "plan_folder": "world-plans",
+        },
+        "memory": {"recall_enabled": True, "recall_plugin": "link"},
+    }
+    host = Host()
+    world = FishTide(host, config)
+    await world.initialize()
+    try:
+        assert world.life.change({"op": "约定", "text": "旧档案约定"}, time.time())
+        state = await world._snapshot()
+        assert state["mode"] == "外部世界" and "budget" in state
+        path = world.store.path
+        scope = world.receipt_scope
+        row = integrations.parse("买了1支彩色铅笔，花了4贝。")
+        assert integrations.record(path, scope, time.time() - 60, row)
+        assert await world.recall_receipts(OWNER, scope, 7)
+    finally:
+        await world.terminate()
+    original = path.read_bytes()
+    del config["binding"]["mode"]
+    local = FishTide(host, config)
+    await local.initialize()
+    try:
+        assert local.store.path != path and not local.prefix and not local.ocean
+        assert not any(
+            local.config[k]
+            for k in (
+                "world_api_key",
+                "world_auto_wake",
+                "budget_tool_enabled",
+                "diary_folder",
+                "plan_folder",
+            )
+        )
+        assert not await local.recall_receipts(OWNER, scope, 7)
+        assert not await local.budget_tool(None, None, set())
+        with closing(sqlite3.connect(local.store.path)) as db, db:
+            db.execute(
+                "INSERT OR REPLACE INTO tide_bridge VALUES(?,?)",
+                ("rest_pending", json.dumps(dict(action="sleep", at=time.time()))),
+            )
+        state = await local._snapshot()
+        assert not state["pending_sleep"] and state["mode"] == "纯陪伴"
+        assert not {"budget", "social", "world_live", "world_rest"}.intersection(state)
+        assert not {"extra", "cash", "dining", "decisions"}.intersection(
+            state["balance"]
+        )
+        assert state["balance"]["total_stress"] == state["balance"]["base_stress"]
+        assert "旧档案约定" not in json.dumps(state, ensure_ascii=False)
+        assert set(state["bridge"]) == {"pinned", "wins"}
+        assert local.life.change({"op": "约定", "text": "一起画画"}, time.time())
+        for op in ("世界唤醒", "调整储备"):
+
+            async def body(default=None, action=op):
+                return {"op": action}
+
+            with bind_request_context(NS(username="operator", json=body)):
+                assert not (await local.manage())["ok"]
+        assert not bridge.save_pins(local.store.path, ["budget"], world_enabled=False)
+    finally:
+        await local.terminate()
+    assert path.read_bytes() == original
+    config["binding"]["mode"] = "外部世界"
+    restored = FishTide(host, config)
+    await restored.initialize()
+    try:
+        data = json.dumps(await restored._snapshot(), ensure_ascii=False)
+        assert (
+            restored.store.path == path
+            and "旧档案约定" in data
+            and "一起画画" not in data
+        )
+        assert await restored.recall_receipts(OWNER, scope, 7)
+    finally:
+        await restored.terminate()

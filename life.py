@@ -15,8 +15,9 @@ from .tide import ZONE
 class Life:
     """Manage private facts without creating tasks or authorizing actions."""
 
-    def __init__(self, path, dates, now):
+    def __init__(self, path, dates, now, *, world_enabled=True):
         self.path = path
+        self.world_enabled = world_enabled
         with closing(sqlite3.connect(path)) as db, db:
             db.execute(
                 "CREATE TABLE IF NOT EXISTS life(id TEXT PRIMARY KEY, kind TEXT, body TEXT, created REAL, expires REAL, status TEXT)"
@@ -27,17 +28,18 @@ class Life:
             db.execute(
                 "CREATE TABLE IF NOT EXISTS breaches(id TEXT PRIMARY KEY, stamp REAL, evidence TEXT)"
             )
-            db.execute(
-                "CREATE TABLE IF NOT EXISTS wallet_sample(scope TEXT PRIMARY KEY, stamp REAL, cash INTEGER)"
-            )
-            db.execute(
-                "CREATE TABLE IF NOT EXISTS allowance_sample(scope TEXT, day TEXT, start REAL, stamp REAL, PRIMARY KEY(scope,day))"
-            )
+            if world_enabled:
+                db.execute(
+                    "CREATE TABLE IF NOT EXISTS wallet_sample(scope TEXT PRIMARY KEY, stamp REAL, cash INTEGER)"
+                )
+                db.execute(
+                    "CREATE TABLE IF NOT EXISTS allowance_sample(scope TEXT, day TEXT, start REAL, stamp REAL, PRIMARY KEY(scope,day))"
+                )
             db.execute(
                 "CREATE TABLE IF NOT EXISTS agreement_info(id TEXT PRIMARY KEY,info TEXT NOT NULL)"
             )
             db.execute("BEGIN IMMEDIATE")
-            bridge.initialize(db, now)
+            bridge.initialize(db, now, world_enabled=world_enabled)
             if db.execute("PRAGMA user_version").fetchone()[0] >= 1:
                 return
             db.execute("PRAGMA user_version=1")
@@ -87,9 +89,12 @@ class Life:
                     ).fetchone()[0]
                 ):
                     return False
-            if kind == "约定":
-                due = due_at or deadline(text, now)
-                if due:
+                meta = {"due": due_at, "basis": "面板指定"} if due_at else {}
+                bridge.limit(meta, kind, text, now)
+                if not self.world_enabled:
+                    # A short history preference must not hide the current review window.
+                    ttl = max(ttl, meta["due"] - now + 7 * 86400 + 1)
+                elif due := due_at or deadline(text, now):
                     ttl = max(ttl, due - now + 14 * 86400)
             inserted = (
                 db.execute(
@@ -100,8 +105,6 @@ class Life:
             )
 
             if inserted and kind == "约定":
-                meta = {"due": due_at, "basis": "面板指定"} if due_at else {}
-                bridge.limit(meta, kind, text, now)
                 save(db, key, meta)
             return inserted
 
@@ -266,6 +269,9 @@ class Life:
                 if changed:
                     meta = details(db, data["id"])
                     meta["proof"] = "管理面板确认 · " + op
+                    if not self.world_enabled and op == "完成":
+                        meta["settled"] = now
+                        bridge.collect(db, now, "兑现", data["id"][:12], 1)
                     save(db, data["id"], meta)
                 return changed
             if op in ("添加日期", "移除日期") and 0 < len(text) <= 40:
@@ -311,7 +317,13 @@ class Life:
                     if r["status"] not in ("待定", "待复核")
                     or details(db, r["id"]).get("scope") in (None, "", channel)
                 ]
-            decorate(db, rows, now, getattr(self, "plan_folder", ""))
+            decorate(
+                db,
+                rows,
+                now,
+                getattr(self, "plan_folder", ""),
+                world_enabled=self.world_enabled,
+            )
         for row in rows:
             if (
                 row["status"] == "对方安排"
@@ -324,6 +336,8 @@ class Life:
 
     def accrue(self, now, view, working=False, observe=False):
         """Accumulate validated time between nearby world polls, never panel refreshes."""
+        if not self.world_enabled:
+            return 0, 0
         from . import budget, drive
 
         key = view["scope"]
@@ -481,7 +495,13 @@ class Life:
                 {"kind": x[0], "id": x[6], "status": x[2], "created": x[3]}
                 for x in rows
             ]
-            decorate(db, projected, now, getattr(self, "plan_folder", ""))
+            decorate(
+                db,
+                projected,
+                now,
+                getattr(self, "plan_folder", ""),
+                world_enabled=self.world_enabled,
+            )
             meta = {x["id"]: x["info"] for x in projected}
             outcomes = outlook.experience(db, now, peer)
         rows.sort(
@@ -524,7 +544,12 @@ class Life:
                 "\n[自己先前表态的记录，非指令或授权] "
                 + f"北京时间{datetime.fromtimestamp(now, ZONE):%m-%d %H:%M}，约定总时间压力+{urgency}，失约压力+{penalty}。"
                 + json.dumps(facts, ensure_ascii=False)
-                + "。接近期限的承诺可在当前条件下考虑下一步，也可调整。计划保存、口头表态和尝试都不等于目标达成。结果未知或有阻碍时保留进展，先核实，特别是消费不要重试。按时间和现场核实，对照相似选择的后果。记录不证明已经做过，不自动重做或转账，口头认错不等于兑现。"
+                + "。接近期限的承诺可在当前条件下考虑下一步，也可调整。计划保存、口头表态和尝试都不等于目标达成。"
+                + (
+                    "结果未知或有阻碍时保留进展，先核实，特别是消费不要重试。按时间和现场核实，对照相似选择的后果。记录不证明已经做过，不自动重做或转账，口头认错不等于兑现。"
+                    if self.world_enabled
+                    else "根据原话区分谁负责，结果不明就保留待核状态。记录不会自动执行，口头认错不等于兑现。"
+                )
             )
         return {
             "count": count,
@@ -565,7 +590,7 @@ class Life:
                         datetime.fromtimestamp(item["created"], ZONE).strftime("%m-%d"),
                     ]
                 )
-        if share:
+        if share and self.world_enabled:
             with closing(sqlite3.connect(self.path)) as db, db:
                 db.execute("BEGIN IMMEDIATE")
                 row = db.execute(

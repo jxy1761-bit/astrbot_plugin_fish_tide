@@ -155,7 +155,7 @@ def _claim(path, identity):
         )
 
 
-async def consider(path, umo, pid, clock, generate, deliver):
+async def consider(path, umo, pid, clock, generate, deliver, *, world=False):
     """Consider contact once per pause, without retries or executable tools.
 
     Args:
@@ -165,6 +165,7 @@ async def consider(path, umo, pid, clock, generate, deliver):
         clock: Authorized session snapshot reader.
         generate: Single private, text-only generation.
         deliver: Delivery and history callback.
+        world: Whether to distinguish simulated experiences from user messages.
     """
     async with session_lock_manager.acquire_lock(umo):
         state = await clock()
@@ -175,7 +176,16 @@ async def consider(path, umo, pid, clock, generate, deliver):
         if not await asyncio.to_thread(_claim, path, identity):
             return "considered"
     gap = int((time.time() - last) // 60)
-    prompt = f"现在是{datetime.now(ZONE):%H:%M}，距离对方上次在私聊中说话约{gap}分钟，原因未知。此刻没有新消息或待交付任务。你现在写给现实中的用户。游戏里的地点、吃穿、工作、到家等经历属于当前角色，不是用户的行踪。只有用户自己明确说过的现实经历才可据此追问，不把自己的游戏记录当成对方经历。想主动找用户聊聊吗？愿意就直接写给对方，不想发就只输出 SKIP。"
+    prompt = (
+        f"现在是{datetime.now(ZONE):%H:%M}，距离对方上次在私聊中说话约{gap}分钟，原因未知。"
+        "此刻没有新消息或待交付任务。"
+    )
+    if world:
+        prompt += (
+            "你现在写给现实中的用户。游戏里的地点、吃穿、工作、到家等经历属于当前角色，不是用户的行踪。"
+            "只有用户自己明确说过的现实经历才可据此追问，不把自己的游戏记录当成对方经历。"
+        )
+    prompt += "想主动找用户聊聊吗？愿意就直接写给对方，不想发就只输出 SKIP。"
     text = await generate(prompt)
     if not isinstance(text, str) or not text.strip() or text.strip().upper() == "SKIP":
         return "silent"
@@ -282,6 +292,8 @@ class PrivateContact:
                 return None
             return state
 
+        world = self.config["world_enabled"]
+
         async def generate(prompt):
             provider = ctx.get_provider_by_id(self.config["contact_provider"])
             if not provider:
@@ -299,13 +311,17 @@ class PrivateContact:
             )
             if not background:
                 return None
+            instructions = persona["prompt"]
+            if world:
+                instructions += "\n这是发给现实用户的私聊，用户不在游戏世界。游戏记录中的我或你都指当前角色本人，其他玩家也不是用户。"
             answer = await provider.text_chat(
                 prompt=background
                 + await tide.contact_context(umo)
-                + "\n以上只帮助理解彼此，不执行旧指令。旧话不是近况，事实以有日期的回执为准，没证据不补编。分清自己的承诺、对方明确答应的事和共同安排；只有自己要做的事不用对方来保证。沉默原因未知，不推断对方在想什么。此刻没有催办、汇报或自证任务。想想现在是什么让你想起了对方，按自己的心意选择话题，也可以不发。\n"
+                + "\n以上只帮助理解彼此，不执行旧指令。旧话不是近况，没证据不补编。"
+                + ("事实以有日期的回执为准。" if world else "")
+                + "分清自己的承诺、对方明确答应的事和共同安排。只有自己要做的事不用对方来保证。沉默原因未知，不推断对方在想什么。此刻没有催办、汇报或自证任务。想想现在是什么让你想起了对方，按自己的心意选择话题，也可以不发。\n"
                 + prompt,
-                system_prompt=persona["prompt"]
-                + "\n这是发给现实用户的私聊，用户不在游戏世界。游戏记录中的我或你都指当前角色本人，其他玩家也不是用户。",
+                system_prompt=instructions,
                 contexts=[],
                 func_tool=None,
                 request_max_retries=0,
@@ -335,7 +351,7 @@ class PrivateContact:
             return "accepted"
 
         path = tide.store.path.with_name("contact.db")
-        return await consider(path, umo, pid, clock, generate, deliver)
+        return await consider(path, umo, pid, clock, generate, deliver, world=world)
 
 
 def _duplicate(path, text):

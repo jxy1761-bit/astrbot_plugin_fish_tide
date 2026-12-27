@@ -1,4 +1,4 @@
-"""Evidence-only link between game observations and local Tide state."""
+"""Review local promises and optionally use authenticated world observations."""
 
 import hashlib
 import json
@@ -10,6 +10,22 @@ from datetime import datetime, timedelta
 from . import capacity, integrations
 from .agreements import deadline, details, save
 from .tide import ZONE
+
+
+COMPANION_PINS = frozenset(
+    {"joy", "mood", "rest", "promises", "together", "diary", "dates", "dreams"}
+)
+_WORLD_PINS = COMPANION_PINS | {
+    "stress",
+    "money",
+    "talk",
+    "drives",
+    "lessons",
+    "world",
+    "gear",
+    "labor",
+    "audit",
+}
 
 
 def limit(info, kind, body, at, *, legacy=False):
@@ -36,11 +52,12 @@ def limit(info, kind, body, at, *, legacy=False):
         )
 
 
-def initialize(db, now):
+def initialize(db, now, *, world_enabled=True):
     """Migrate open entries once, preserving every historical status."""
-    db.execute(
-        "CREATE TABLE IF NOT EXISTS world_rest(kind TEXT PRIMARY KEY, marker TEXT, stamp REAL)"
-    )
+    if world_enabled:
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS world_rest(kind TEXT PRIMARY KEY, marker TEXT, stamp REAL)"
+        )
     db.execute("CREATE TABLE IF NOT EXISTS tide_bridge(k TEXT PRIMARY KEY, v TEXT)")
     db.execute(
         "CREATE TABLE IF NOT EXISTS tide_receipts(k TEXT PRIMARY KEY,stamp REAL, kind TEXT, fact TEXT,amount INTEGER)"
@@ -126,27 +143,9 @@ def transaction(path, *, connection=None, read=False):
         yield db
 
 
-def save_pins(path, keys, *, connection=None):
-    """Persist only unique dashboard card identifiers."""
-    allowed = {
-        "mood",
-        "joy",
-        "stress",
-        "rest",
-        "money",
-        "promises",
-        "talk",
-        "diary",
-        "together",
-        "drives",
-        "lessons",
-        "dates",
-        "dreams",
-        "world",
-        "gear",
-        "labor",
-        "audit",
-    }
+def save_pins(path, keys, *, connection=None, world_enabled=True):
+    """Persist only unique dashboard card identifiers valid in this mode."""
+    allowed = _WORLD_PINS if world_enabled else COMPANION_PINS
     if (
         not isinstance(keys, list)
         or len(keys) > len(allowed)
@@ -159,11 +158,21 @@ def save_pins(path, keys, *, connection=None):
     return True
 
 
-def snapshot(path, now):
-    """Return the dashboard-safe status of the world bridge."""
+def snapshot(path, now, *, world_enabled=True):
+    """Read local layout and confirmed completions before any optional world data."""
     with closing(sqlite3.connect(path)) as db:
+        pinned = read(db, "pinned").get("keys", [])
+        wins = db.execute(
+            "select count(*) from tide_receipts where kind='兑现' and stamp>?",
+            (now - 86400,),
+        ).fetchone()[0]
+        if not world_enabled:
+            return {
+                "pinned": [key for key in pinned if key in COMPANION_PINS],
+                "wins": wins,
+            }
         book = read(db, "world")
-        book["pinned"] = read(db, "pinned").get("keys", [])
+        book.update(pinned=pinned, wins=wins)
         book["rest"] = read(db, "nap")
         book["pending"] = read(db, "rest_pending")
         book["confirmed"] = read(db, "rest_confirmed")
@@ -175,10 +184,6 @@ def snapshot(path, now):
         book["recent"] = db.execute(
             "select stamp,kind,fact,amount from tide_receipts where kind not like '生活/%' order by stamp desc limit 6"
         ).fetchall()
-        book["wins"] = db.execute(
-            "select count(*) from tide_receipts where kind='兑现' and stamp>?",
-            (now - 86400,),
-        ).fetchone()[0]
         return book
 
 
@@ -201,131 +206,152 @@ def needed(path, now):
     return False
 
 
-def reconcile(path, now, state=None, items=(), friends=None, facts=(), *, sources=None):
+def _observe(db, now, state, items, friends, facts):
+    """Ingest only the enabled world's observations in the review transaction."""
+    world = read(db, "world")
+    last = world.get("at", 0)
+    if state:
+        if now - last > 180:
+            world["gap"] = now
+        page = state.get("_tide_page")
+        if page and page == world.get("page"):
+            items = ()
+        world.update(
+            at=now,
+            events=world.get("events", 0) + len(items),
+            page=page or world.get("page"),
+        )
+        put(db, "world", world)
+    from . import social
+
+    social.ingest(db, items, now)
+    if state and isinstance(state.get("where"), dict):
+        put(
+            db,
+            "social_scene",
+            {"at": now, "place": state["where"].get("kind") or ""},
+        )
+    previous_roster = read(db, "friends")
+    if friends is not None:
+        put(db, "friends", {"ids": friends, "at": now})
+    for event in items:
+        if (
+            not isinstance(event, dict)
+            or event.get("from")
+            or event.get("kind")
+            not in (
+                "done",
+                "arrive",
+                "outfit",
+            )
+        ):
+            continue
+        tick = str(event.get("t", ""))
+        if not tick.isdecimal() or len(tick) != 13:
+            continue
+        ts = int(tick) / 1000
+        if not now - 86400 <= ts <= now:
+            continue
+        text = str(event.get("text", "")).strip()
+        if event["kind"] == "arrive" and re.fullmatch(r"到了[\w· ]{1,28}", text):
+            collect(db, ts, "到达", text[2:])
+        if event["kind"] == "done":
+            facts = (*facts, (ts, text))
+            shared_scope = (state or {}).get("_shared_scope")
+            if shared_scope and (state or {}).get("_tide_page"):
+                from .shared_days import outcome
+
+                category = outcome(text, state.get("_social_kin"))
+                if category:
+                    collect(db, ts, "生活/" + shared_scope, "·".join(category))
+
+    seen_receipts = set()
+    identities = set()
+    for record in facts:
+        if isinstance(record, dict):
+            stamp, tx = record["stamp"], record
+        else:
+            stamp, text = record
+            tx = integrations.parse(text)
+        text = tx["text"]
+        if stamp > now:
+            continue
+        if tx["kind"] == "工资":
+            end = datetime.fromtimestamp(stamp, ZONE).replace(
+                hour=int(tx["end"][:2]),
+                minute=int(tx["end"][3:]),
+                second=0,
+                microsecond=0,
+            )
+            if end.timestamp() > stamp + 60:
+                end -= timedelta(days=1)
+            if 0 <= now - end.timestamp() < 86400:
+                collect(
+                    db,
+                    end.timestamp(),
+                    "工资",
+                    tx["item"] + tx["start"],
+                    tx["amount"],
+                )
+        if tx["kind"] in ("购入", "车费"):
+            # Retain the historical key for the first receipt; only independent
+            # local dispatch IDs can justify a second identical debit.
+            group = (int(stamp // 60), tx["kind"], tx["item"], tx["amount"])
+            if tx.get("id") and tx["id"] in identities:
+                continue
+            if tx.get("id"):
+                identities.add(tx["id"])
+            token = tx.get("id") if group in seen_receipts else None
+            if tx.get("id"):
+                seen_receipts.add(group)
+            collect(
+                db,
+                stamp,
+                tx["kind"],
+                tx["item"] or "交通",
+                tx["amount"],
+                receipt=token,
+            )
+        gift = re.fullmatch(r"([\w·-]{1,28})已收下我送的([\w·-]{1,24})。", text)
+        if gift:
+            collect(db, stamp, "送达", gift[1] + " / " + gift[2])
+    if state:
+        where = state.get("where") or {}
+        outfit = state.get("outfit") or {}
+        if (
+            where.get("text")
+            and where["text"] != world.get("location")
+            and where.get("kind") not in ("transit", "road")
+            and "路上" not in where["text"]
+        ):
+            collect(db, now, "到达", where["text"][:48])
+        if outfit.get("name") and outfit["name"] != world.get("wear"):
+            collect(db, now, "穿戴", outfit["name"][:48])
+        world.update(location=where.get("text"), wear=outfit.get("name"))
+        put(db, "world", world)
+    return world, last, previous_roster
+
+
+def reconcile(
+    path,
+    now,
+    state=None,
+    items=(),
+    friends=None,
+    facts=(),
+    *,
+    sources=None,
+    world_enabled=True,
+):
     """Settle verified outcomes before testing deadlines. Never issue an action."""
     with closing(sqlite3.connect(path, timeout=1)) as db, db:
         db.execute("BEGIN IMMEDIATE")
-        world = read(db, "world")
-        last = world.get("at", 0)
-        if state:
-            if now - last > 180:
-                world["gap"] = now
-            page = state.get("_tide_page")
-            if page and page == world.get("page"):
-                items = ()
-            world.update(
-                at=now,
-                events=world.get("events", 0) + len(items),
-                page=page or world.get("page"),
+        if world_enabled:
+            from . import social
+
+            world, last, previous_roster = _observe(
+                db, now, state, items, friends, facts
             )
-            put(db, "world", world)
-        from . import social
-
-        social.ingest(db, items, now)
-        if state and isinstance(state.get("where"), dict):
-            put(
-                db,
-                "social_scene",
-                {"at": now, "place": state["where"].get("kind") or ""},
-            )
-        previous_roster = read(db, "friends")
-        if friends is not None:
-            put(db, "friends", {"ids": friends, "at": now})
-        for event in items:
-            if (
-                not isinstance(event, dict)
-                or event.get("from")
-                or event.get("kind")
-                not in (
-                    "done",
-                    "arrive",
-                    "outfit",
-                )
-            ):
-                continue
-            tick = str(event.get("t", ""))
-            if not tick.isdecimal() or len(tick) != 13:
-                continue
-            ts = int(tick) / 1000
-            if not now - 86400 <= ts <= now:
-                continue
-            text = str(event.get("text", "")).strip()
-            if event["kind"] == "arrive" and re.fullmatch(r"到了[\w· ]{1,28}", text):
-                collect(db, ts, "到达", text[2:])
-            if event["kind"] == "done":
-                facts = (*facts, (ts, text))
-                shared_scope = (state or {}).get("_shared_scope")
-                if shared_scope and (state or {}).get("_tide_page"):
-                    from .shared_days import outcome
-
-                    category = outcome(text, state.get("_social_kin"))
-                    if category:
-                        collect(db, ts, "生活/" + shared_scope, "·".join(category))
-
-        seen_receipts = set()
-        identities = set()
-        for record in facts:
-            if isinstance(record, dict):
-                stamp, tx = record["stamp"], record
-            else:
-                stamp, text = record
-                tx = integrations.parse(text)
-            text = tx["text"]
-            if stamp > now:
-                continue
-            if tx["kind"] == "工资":
-                end = datetime.fromtimestamp(stamp, ZONE).replace(
-                    hour=int(tx["end"][:2]),
-                    minute=int(tx["end"][3:]),
-                    second=0,
-                    microsecond=0,
-                )
-                if end.timestamp() > stamp + 60:
-                    end -= timedelta(days=1)
-                if 0 <= now - end.timestamp() < 86400:
-                    collect(
-                        db,
-                        end.timestamp(),
-                        "工资",
-                        tx["item"] + tx["start"],
-                        tx["amount"],
-                    )
-            if tx["kind"] in ("购入", "车费"):
-                # Retain the historical key for the first receipt; only independent
-                # local dispatch IDs can justify a second identical debit.
-                group = (int(stamp // 60), tx["kind"], tx["item"], tx["amount"])
-                if tx.get("id") and tx["id"] in identities:
-                    continue
-                if tx.get("id"):
-                    identities.add(tx["id"])
-                token = tx.get("id") if group in seen_receipts else None
-                if tx.get("id"):
-                    seen_receipts.add(group)
-                collect(
-                    db,
-                    stamp,
-                    tx["kind"],
-                    tx["item"] or "交通",
-                    tx["amount"],
-                    receipt=token,
-                )
-            gift = re.fullmatch(r"([\w·-]{1,28})已收下我送的([\w·-]{1,24})。", text)
-            if gift:
-                collect(db, stamp, "送达", gift[1] + " / " + gift[2])
-        if state:
-            where = state.get("where") or {}
-            outfit = state.get("outfit") or {}
-            if (
-                where.get("text")
-                and where["text"] != world.get("location")
-                and where.get("kind") not in ("transit", "road")
-                and "路上" not in where["text"]
-            ):
-                collect(db, now, "到达", where["text"][:48])
-            if outfit.get("name") and outfit["name"] != world.get("wear"):
-                collect(db, now, "穿戴", outfit["name"][:48])
-            world.update(location=where.get("text"), wear=outfit.get("name"))
-            put(db, "world", world)
         records = db.execute(
             "select id,kind,body,created from life where status in ('待定','待复核') and kind in ('约定','串门约定') order by created"
         ).fetchall()
@@ -344,7 +370,8 @@ def reconcile(path, now, state=None, items=(), friends=None, facts=(), *, source
             target = info.get("target", "")
             proof = ""
             if (
-                sources
+                world_enabled
+                and sources
                 and kind == "约定"
                 and check in ("选购回报", "现场回报", "到达报信")
             ):
@@ -361,7 +388,10 @@ def reconcile(path, now, state=None, items=(), friends=None, facts=(), *, source
             if (
                 sources
                 and not proof
-                and check in ("原文转达", "协商反馈", "现场回报", "到达报信")
+                and (
+                    check in ("原文转达", "协商反馈")
+                    or (world_enabled and check in ("现场回报", "到达报信"))
+                )
             ):
                 from .agreements import delivery
 
@@ -383,7 +413,7 @@ def reconcile(path, now, state=None, items=(), friends=None, facts=(), *, source
                     if not read(db, "delivery:" + marker):
                         proof = note
                         put(db, "delivery:" + marker, {"at": now})
-            if check in social.KINDS:
+            if world_enabled and check in social.KINDS:
                 kin = state.get("_social_kin", "") if state else ""
                 old_ids = (
                     set(previous_roster.get("ids", ()))
@@ -403,9 +433,9 @@ def reconcile(path, now, state=None, items=(), friends=None, facts=(), *, source
                 proof = social.proof(db, info, start, min(now, due), (), [kin])
                 if now >= due and not proof:
                     info["partial"] = "双向证据不足或出于安全考虑暂缓，免罚待核。"
-            if check == "新增好友" and now >= due and not proof:
+            if world_enabled and check == "新增好友" and now >= due and not proof:
                 info["partial"] = "未核实加友，保留安全选择，免罚待核。"
-            if check == "新增好友" and friends is not None:
+            if world_enabled and check == "新增好友" and friends is not None:
                 if not info.get("baseline_at") or (now < start and now < due):
                     info.update(baseline=friends, baseline_at=now)
                 elif now <= due and now >= start:
@@ -419,9 +449,12 @@ def reconcile(path, now, state=None, items=(), friends=None, facts=(), *, source
                     if new:
                         proof = "好友名单新增 #" + sorted(new)[0]
             if (
-                check in ("到达", "到达通知", "写日记", "穿戴", "购入", "送达")
-                and target
-            ):
+                check == "写日记"
+                or (
+                    world_enabled
+                    and check in ("到达", "到达通知", "穿戴", "购入", "送达")
+                )
+            ) and target:
                 event = "到达" if check == "到达通知" else check
                 end = min(now, due)
                 if check == "到达通知":
@@ -436,7 +469,12 @@ def reconcile(path, now, state=None, items=(), friends=None, facts=(), *, source
                 if hit:
                     proof = check + " · " + target
                     put(db, "used" + hit[1], {"at": now})
-            if check in ("工资", "余额") and str(target).isdigit() and int(target) > 0:
+            if (
+                world_enabled
+                and check in ("工资", "余额")
+                and str(target).isdigit()
+                and int(target) > 0
+            ):
                 value = None
                 if check == "工资":
                     value = db.execute(
@@ -450,7 +488,7 @@ def reconcile(path, now, state=None, items=(), friends=None, facts=(), *, source
                     if value >= int(target):
                         proof = info["observed"]
             # Partial evidence is neither a completed promise nor proof of neglect.
-            if not check and not proof and start <= now:
+            if world_enabled and not check and not proof and start <= now:
                 hits = db.execute(
                     "SELECT fact FROM tide_receipts WHERE kind='购入' "
                     "AND stamp BETWEEN ? AND ? ORDER BY stamp DESC LIMIT 48",
@@ -499,8 +537,10 @@ def reconcile(path, now, state=None, items=(), friends=None, facts=(), *, source
                 if not info.get("recovered"):
                     collect(db, now, "兑现", key[:12], 1)
             elif now >= due:
-                reason = info.get("partial") or "未取得充分证据"
-                if (
+                reason = "已到期，尚无充分凭据确认是否完成"
+                if world_enabled:
+                    reason = info.get("partial") or "未取得充分证据"
+                if world_enabled and (
                     info.get("work_fault")
                     or not last
                     or now - last > 180
@@ -512,12 +552,20 @@ def reconcile(path, now, state=None, items=(), friends=None, facts=(), *, source
                 ):
                     reason = "休息保护，暂缓判断"
                 if not info.get("exempt"):
-                    info.update(proof=reason + " · 免罚，继续核对期内凭据", exempt=True)
+                    info.update(
+                        proof=reason
+                        + (
+                            " · 免罚，继续核对期内凭据"
+                            if world_enabled
+                            else " · 免罚待复核，可在面板核实，截止后七天仍未核实则免罚归档"
+                        ),
+                        exempt=True,
+                    )
                 db.execute(
                     "UPDATE life SET status='待复核' WHERE id=? AND status='待定'",
                     (key,),
                 )
-            elif not info.get("proof"):
+            elif not info.get("proof") and world_enabled:
                 info["observed"] = {
                     "自主挑选": "只需核实是否看过，不要求购买",
                     "人工": "等待对方直接验收或人工核实，普通称赞不能证明交付",

@@ -61,7 +61,7 @@ def _overlap(original, report):
 def owner_report(db, sources, info, start, end):
     """Require a server-side outcome AND its delivery in the bound private session."""
     root, owner, scope, config, thread_id, local_path = sources
-    if not config["peer_receipts"] or not config["world_enabled"]:
+    if not config.get("peer_receipts") or config.get("world_enabled") is not True:
         return None
     target = info.get("target", "")
     if (

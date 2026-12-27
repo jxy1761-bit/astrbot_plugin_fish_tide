@@ -162,6 +162,8 @@ def outcome(text, kin):
 
 def project(store, scope, role, day):
     """Select one calendar day; no diary, conversation or raw text fallback."""
+    if store.config.get("world_enabled") is not True:
+        raise PermissionError
     day, start = calendar(day)
     # history() uses (lower, upper]. Use one second of overlap and filter precisely.
     end = start + 86400

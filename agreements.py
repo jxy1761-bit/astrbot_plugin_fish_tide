@@ -10,6 +10,7 @@ from pathlib import Path
 from astrbot.core.utils.astrbot_path import get_astrbot_plugin_data_path
 
 from . import integrations
+from .judge import COMPANION_CHECKS
 from .settings import confined
 from .tide import ZONE
 
@@ -159,14 +160,27 @@ def _contact_progress(info, marker=None):
             info.pop("observed", None)
 
 
-def decorate(db, rows, now, folder=""):
+def decorate(db, rows, now, folder="", *, world_enabled=True):
     """Project plan reports without treating a plan as a receipt."""
     cache = {}
     for row in rows:
         if row["kind"] not in ("约定", "串门约定"):
             continue
         info = details(db, row["id"])
-        _contact_progress(info)
+        if world_enabled:
+            _contact_progress(info)
+        elif info.get("check") not in COMPANION_CHECKS:
+            # Unknown legacy verification methods cannot supply companion evidence.
+            info.update(check="人工", target="")
+            for field in (
+                "contacts",
+                "baseline",
+                "observed",
+                "partial",
+                "progress",
+                "proof",
+            ):
+                info.pop(field, None)
         scope = info.pop("scope", "")
         if scope and info.get("plan"):
             if scope not in cache:
@@ -392,9 +406,18 @@ def delivery(db, sources, kind, body, info, start, end):
     from difflib import SequenceMatcher
 
     root, owner, scope, config, thread_id, local_path = sources
-    if not thread_id or not config["peer_receipts"]:
+    if not thread_id or not config.get("peer_receipts"):
         return None
     check = info["check"]
+    if not (
+        (kind == "约定" and check in ("原文转达", "协商反馈"))
+        or (
+            config.get("world_enabled") is True
+            and kind == "串门约定"
+            and check in ("现场回报", "到达报信")
+        )
+    ):
+        return None
     target = info.get("target", "")
     if not target or start > end or not owner:
         return None
@@ -515,8 +538,6 @@ def delivery(db, sources, kind, body, info, start, end):
                 continue
             if original in re.sub(r"[\s，。！？、：；,.!?：:—…“”「」]", "", text):
                 return "relay:" + str(answer[0]), "已核对同伴回信与用户会话中的完整转述"
-        return None
-    if kind != "串门约定" or check not in ("现场回报", "到达报信"):
         return None
     # Bind the same local peer thread via the actual acknowledged commitment.
     promises = [

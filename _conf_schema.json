@@ -9,6 +9,16 @@
         "default": false,
         "hint": "先选择管理员私聊与人格，保存后生效。关闭时不读取日记、不记录消息、不发起网络请求。"
       },
+      "mode": {
+        "type": "string",
+        "description": "运行模式",
+        "default": "纯陪伴",
+        "options": [
+          "纯陪伴",
+          "外部世界"
+        ],
+        "hint": "两种模式各自保存心境、约定和日历。纯陪伴不读取旧版混合记录。外部世界沿用旧版档案，须填写完整接口，保存后生效。"
+      },
       "owner_session": {
         "type": "string",
         "description": "管理员私聊会话",
@@ -105,7 +115,8 @@
           "min": 1,
           "max": 365,
           "step": 1
-        }
+        },
+        "hint": "纯陪伴中的待处理约定至少保留到截止后 7 天，避免在核验前消失。"
       }
     }
   },
@@ -329,7 +340,7 @@
         "type": "bool",
         "description": "允许模型自主选择作息",
         "default": false,
-        "hint": "需指定作息与感受模型。不会自行开启游戏同步。"
+        "hint": "需指定作息与感受模型。固定作息填写不完整时仅停用固定时段。"
       },
       "rest_interval": {
         "type": "int",
@@ -404,9 +415,77 @@
       }
     }
   },
+  "companion": {
+    "type": "object",
+    "description": "纯陪伴日记、计划与配对凭据",
+    "condition": {
+      "binding.mode": "纯陪伴"
+    },
+    "items": {
+      "companion_diary_enabled": {
+        "type": "bool",
+        "description": "允许管理员在面板只读日记",
+        "default": false
+      },
+      "companion_diary_folder": {
+        "type": "string",
+        "description": "日记相对目录",
+        "default": "",
+        "hint": "相对于 AstrBot data/workspaces 的目录，例如 工作区名/日记。只读取按 YYYY-MM-DD.md 命名的常规文件。"
+      },
+      "companion_diary_tool": {
+        "type": "string",
+        "description": "写入回执工具名",
+        "default": "",
+        "hint": "可选。仅核对已追加且回读成功的回执，插件不写日记。"
+      },
+      "companion_plan_tool": {
+        "type": "string",
+        "description": "计划工具名",
+        "default": "",
+        "hint": "可选。按工具成功回执关联计划，不会自动执行。"
+      },
+      "companion_plan_folder": {
+        "type": "string",
+        "description": "计划相对目录",
+        "default": "",
+        "hint": "相对 data/plugin_data，读取按会话摘要命名的 JSON 数组。留空不读。"
+      },
+      "companion_peer_receipts": {
+        "type": "bool",
+        "description": "核对配对插件的送达凭据",
+        "default": false,
+        "hint": "仅使用纯陪伴专用的配对数据库，不能与外部世界同名。额外只读配对插件的消息数据库和当前私聊的 AstrBot 事件。需与文档描述的表结构一致。"
+      },
+      "companion_peer_database": {
+        "type": "string",
+        "description": "配对数据库文件名",
+        "default": "",
+        "hint": "仅使用纯陪伴专用的配对数据库，不能与外部世界同名。仅允许配对插件数据目录中的单个 .db 或 .sqlite3 文件。"
+      }
+    }
+  },
+  "memory": {
+    "type": "object",
+    "description": "潮笺联动",
+    "items": {
+      "recall_enabled": {
+        "type": "bool",
+        "description": "与潮笺联动",
+        "default": false,
+        "hint": "两端均需开启。可同步更正线索，仅外部世界模式提供世界回执。"
+      },
+      "recall_plugin": {
+        "type": "string",
+        "description": "潮笺插件 ID",
+        "default": "",
+        "hint": "安装官方公开版时填写 astrbot_plugin_fish_recall。"
+      }
+    }
+  },
   "journal": {
     "type": "object",
-    "description": "日记与记忆",
+    "description": "外部世界日记、计划与配对凭据",
     "items": {
       "diary_enabled": {
         "type": "bool",
@@ -425,18 +504,6 @@
         "default": "",
         "hint": "可选。仅核对已追加且回读成功的回执，插件不写日记。"
       },
-      "recall_enabled": {
-        "type": "bool",
-        "description": "与潮笺联动",
-        "default": false,
-        "hint": "两端均需开启。仅提供同一会话的已核验回执与更正线索。"
-      },
-      "recall_plugin": {
-        "type": "string",
-        "description": "潮笺插件 ID",
-        "default": "",
-        "hint": "安装官方公开版时填写 astrbot_plugin_fish_recall。"
-      },
       "plan_tool": {
         "type": "string",
         "description": "计划工具名",
@@ -448,19 +515,28 @@
         "description": "计划相对目录",
         "default": "",
         "hint": "相对 data/plugin_data，读取按会话摘要命名的 JSON 数组。留空不读。"
+      },
+      "peer_database": {
+        "type": "string",
+        "description": "外部世界 · 配对数据库文件名",
+        "default": "",
+        "hint": "仅允许配对插件数据目录中的单个 .db 或 .sqlite3 文件。"
+      },
+      "peer_receipts": {
+        "type": "bool",
+        "description": "外部世界 · 核对配对插件的送达凭据",
+        "default": false,
+        "hint": "额外只读配对插件的消息数据库和当前私聊的 AstrBot 事件。需与文档描述的表结构一致。"
       }
+    },
+    "condition": {
+      "binding.mode": "外部世界"
     }
   },
   "world": {
     "type": "object",
     "description": "世界接口",
     "items": {
-      "world_enabled": {
-        "type": "bool",
-        "description": "启用世界观测",
-        "default": false,
-        "hint": "须配置地址、密钥、状态路径及通知路径。只访问下方指定服务。"
-      },
       "world_base_url": {
         "type": "string",
         "description": "服务根地址",
@@ -561,6 +637,9 @@
           "step": 1
         }
       }
+    },
+    "condition": {
+      "binding.mode": "外部世界"
     }
   },
   "pairing": {
@@ -598,31 +677,19 @@
         "type": "bool",
         "description": "允许对端查看本机面板",
         "default": false,
-        "hint": "包括约定、日历、心境、活动与预算等明细。仅供受信任的配对使用，日记需要另行开启。"
+        "hint": "仅限相同模式下受信任的配对。分享约定、日历、心境及当前模式的活动明细，日记需另行开启。"
       },
       "peer_allow_manage": {
         "type": "bool",
         "description": "允许经已认证的配对接口远程管理",
         "default": false,
-        "hint": "可能改变日历、约定或游戏状态。"
-      },
-      "peer_receipts": {
-        "type": "bool",
-        "description": "核对配对插件的送达凭据",
-        "default": false,
-        "hint": "额外只读配对插件的消息数据库和当前私聊的 AstrBot 事件。需与文档描述的表结构一致。"
-      },
-      "peer_database": {
-        "type": "string",
-        "description": "配对数据库文件名",
-        "default": "",
-        "hint": "仅允许配对插件数据目录中的单个 .db 或 .sqlite3 文件。"
+        "hint": "仅对受信任的同模式实例开启。对端可修改日历、约定，执行本模式允许的管理操作。"
       },
       "shared_notes": {
         "type": "bool",
         "description": "允许交换共同留言与活动摘要",
         "default": false,
-        "hint": "只有双方都授权后才可使用共同空间。"
+        "hint": "双方模式必须一致。纯陪伴仅交换共同留言，外部世界可额外交换活动摘要。"
       },
       "peer_diary": {
         "type": "bool",
@@ -645,7 +712,7 @@
   },
   "tools": {
     "type": "object",
-    "description": "本地工具",
+    "description": "外部世界工具",
     "items": {
       "budget_tool_enabled": {
         "type": "bool",
@@ -659,6 +726,9 @@
         "default": "",
         "hint": "仅调用此插件的 tide_counts 接口。"
       }
+    },
+    "condition": {
+      "binding.mode": "外部世界"
     }
   },
   "community": {
