@@ -1,0 +1,66 @@
+{
+  "$meta": {
+    "schema_version": 1,
+    "name": "潮汐与潮笺",
+    "version": "1.0.0",
+    "description": "作者维护的 AstrBot 插件源，包含潮汐和潮笺。",
+    "repository": "https://github.com/jxy1761-bit/astrbot_plugin_fish_tide",
+    "categories": [
+      {
+        "id": "ai_context",
+        "display_name": "AI 与上下文",
+        "i18n": {
+          "en": {
+            "display_name": "AI and Context"
+          }
+        }
+      }
+    ]
+  },
+  "jxy1761-bit/astrbot_plugin_fish_tide": {
+    "name": "astrbot_plugin_fish_tide",
+    "author": "jxy1761-bit",
+    "display_name": "潮汐 · Fish Tide",
+    "version": "1.0.0",
+    "repo": "https://github.com/jxy1761-bit/astrbot_plugin_fish_tide",
+    "desc": "用心境、作息和约定记录角色的日常。提供蓝色小鱼面板、纪念日、日记阅读和可选的主动联系与世界回执。",
+    "short_desc": "查看角色心境、作息与约定。",
+    "tags": [
+      "心境",
+      "角色扮演",
+      "约定",
+      "主动联系"
+    ],
+    "category": "ai_context",
+    "astrbot_version": ">=4.30.5,<5",
+    "logo": "https://raw.githubusercontent.com/jxy1761-bit/astrbot_plugin_fish_tide/v1.0.0/logo.png",
+    "download_url": "https://github.com/jxy1761-bit/astrbot_plugin_fish_tide/releases/download/v1.0.0/astrbot_plugin_fish_tide-1.0.0.zip",
+    "links": {
+      "documentation": "https://github.com/jxy1761-bit/astrbot_plugin_fish_tide/blob/main/README.md",
+      "issues": "https://github.com/jxy1761-bit/astrbot_plugin_fish_tide/issues"
+    }
+  },
+  "jxy1761-bit/astrbot_plugin_fish_recall": {
+    "name": "astrbot_plugin_fish_recall",
+    "author": "jxy1761-bit",
+    "display_name": "潮笺 · Fish Recall",
+    "version": "1.0.0",
+    "repo": "https://github.com/jxy1761-bit/astrbot_plugin_fish_recall",
+    "desc": "按私聊、人格与对话分别整理记忆，区分原话、手记和行动回执。支持检索溯源、更正、归档与可选向量检索。",
+    "short_desc": "从原话和回执找回有出处的记忆。",
+    "tags": [
+      "长期记忆",
+      "对话",
+      "检索",
+      "溯源"
+    ],
+    "category": "ai_context",
+    "astrbot_version": ">=4.30.5,<5",
+    "logo": "https://raw.githubusercontent.com/jxy1761-bit/astrbot_plugin_fish_recall/v1.0.0/logo.png",
+    "download_url": "https://github.com/jxy1761-bit/astrbot_plugin_fish_recall/releases/download/v1.0.0/astrbot_plugin_fish_recall-1.0.0.zip",
+    "links": {
+      "documentation": "https://github.com/jxy1761-bit/astrbot_plugin_fish_recall/blob/main/README.md",
+      "issues": "https://github.com/jxy1761-bit/astrbot_plugin_fish_recall/issues"
+    }
+  }
+}
