@@ -591,6 +591,14 @@ function render(s) {
   $("worldPressure").hidden = !world;
   $("companionPressure").hidden = world;
   $("patterns").hidden = !world;
+  const seen = world && s.observations || {};
+  const entries = (seen.interests || []).map(x =>
+    (x.kept ? "留意 · " : x.muted ? "暂缓 · " : "") + x.evidence);
+  if (seen.samples?.length)
+    entries.push("近期体感观察（最多十条）", ...seen.samples);
+  if (seen.materials) entries.push("可选日记素材", seen.materials);
+  $("observations").hidden = !entries.length;
+  $("observationLines").textContent = entries.join("\n");
   $("restTrace").hidden = !world;
   $("error").hidden = true;
   $("sheetError").hidden = true;

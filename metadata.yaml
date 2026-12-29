@@ -1,7 +1,7 @@
 name: astrbot_plugin_fish_tide
 display_name: 潮汐 · Fish Tide
 author: jxy1761-bit
-version: 1.1.0
+version: 1.2.0
 desc: 默认纯陪伴，记录角色心境、作息与约定，支持纪念日、可选日记和主动联系。切换外部世界并接入兼容服务后可使用游戏观测、预算和回执。
 short_desc: 纯陪伴与外部世界双模式，记录心境、作息与约定。
 repo: https://github.com/jxy1761-bit/astrbot_plugin_fish_tide

@@ -1,6 +1,12 @@
 # 潮汐 · Fish Tide
 
-[官方商店](https://cloud.astrbot.app/plugin/jxy1761-bit/astrbot_plugin_fish_tide) · [GitHub](https://github.com/jxy1761-bit/astrbot_plugin_fish_tide) · [最新版与校验文件](https://github.com/jxy1761-bit/astrbot_plugin_fish_tide/releases/latest) · [接口说明](docs/integrations.md) · [English](docs/en.md)
+**当前稳定版 [v1.2.0](https://github.com/jxy1761-bit/astrbot_plugin_fish_tide/releases/tag/v1.2.0) 仅在 GitHub 发布。** 2027 年 1 月和 2 月暂停更新。问题可在 [Issues](https://github.com/jxy1761-bit/astrbot_plugin_fish_tide/issues) 留言，请附版本、复现步骤及脱敏日志。DSH 移植版为实验项目，不提供长期维护。
+
+**[下载安装包](https://github.com/jxy1761-bit/astrbot_plugin_fish_tide/releases/download/v1.2.0/astrbot_plugin_fish_tide-1.2.0.zip) · [核对 SHA-256](https://github.com/jxy1761-bit/astrbot_plugin_fish_tide/releases/download/v1.2.0/astrbot_plugin_fish_tide-1.2.0.zip.sha256)**
+
+只通过 GitHub 仓库或 Release 安装。原先用其他来源安装的用户，先备份插件、配置和数据，再在副本验证新版本。保留同名自定义版本，避免安装两份。需要固定版本的 Agent 请校验 ZIP 后再上传，核对元数据中的插件名、作者和版本。
+
+[GitHub](https://github.com/jxy1761-bit/astrbot_plugin_fish_tide) · [最新版与校验文件](https://github.com/jxy1761-bit/astrbot_plugin_fish_tide/releases/latest) · [接口说明](docs/integrations.md) · [English](docs/en.md)
 
 潮汐给一个 AstrBot 人格配了一本生活手账。可以看蓝色小鱼的心境和作息，记下纪念日和下次见面的约定，过几天再看有没有兑现。
 
@@ -8,11 +14,31 @@
 
 ![使用合成数据展示的纯陪伴面板，有蓝色小鱼、心境与压力、互动、睡眠和约定](docs/dashboard.png)
 
+## 潮汐 1.2.0 使用示例
+
+新选项默认全部关闭。升级后先核对原有配置。只想养一条有作息、记得约定的鱼，保留纯陪伴，按需设置固定作息并在面板记录约定即可。若开了送达后分析，仍可单独暂停同伴分析、语气复核、约定自动变更、纪念日提示和约定压力。暂停提醒会保留账本和核账。工具提示只说明本轮可用能力，不增加权限。
+
+选择外部世界并完成下文接口配置后，可分别试用以下功能。切回纯陪伴时，世界组开关在运行时全部复位，旧档案保留。回到外部世界前请重新检查保存的选项。
+
+| 用途 | 操作与边界 |
+| --- | --- |
+| 相处时长 | 启用「陪伴感随相处时间变化」并配置送达后分析。仅从管理员已送达且有效的互动估计相处间隔，短时间连续发言按相处时长计算。只调整当前感受，不覆盖基础值，也不会自动打开主动联系。固定关系选项优先。 |
+| 单独确认叫醒 | 需外部世界、可用的 MCP 服务和 `world.manual_wake`。在绑定的管理员私聊发送 `/tide 叫醒`，确认现场后 60 秒内另发 `/tide 确认叫醒`。仅适用于同一次独自在家睡眠。已暂停、现场过期、有访客或状态变化时不操作。结果不明时先刷新核对。此项和自动作息同步各自授权。 |
+| 观察频率 | 勾选「仅手动刷新世界」可停止后台轮询。自动唤醒仍需独立授权，可分别暂停事件或空闲唤醒。合并收尾通知需要已核实的同伴编号和送达回执，不会代发回复。 |
+| 兴趣和体感 | 开启「兴趣与探索观察」，有兼容回执后用管理员私聊发送 `/tide 兴趣`。提示出现后 15 分钟内可任选 `/tide 留意`、`/tide 稍后`、`/tide 少提`。留意 14 天，后两项分别暂缓 4 天和 21 天。体感观察使用已有轮询，重复同一天的相同情境只计一次。面板「生活观察与日记素材」只展示本机内容。 |
+| 防重复和社交限制 | 在绑定私聊的兼容 MCP 服务上，可防止本轮重复购买或重复请客，可限制开门、赠送、请客和邀约。开启限制开门但未填同伴编号时拒绝开门。普通聊天不受赠送等限制。其他服务、外部脚本与直接操作仍由服务端控制。 |
+| 记录经历 | 开启 `world.event_recall` 后只索引可识别的世界回执。未联动潮笺时，须启用当前上下文，回查近 7 天。若已启用联动，在潮笺 1.1.0 另开 `tide.events` 并允许主动查找或自动引用。可以试问“今天游戏里买过什么？” |
+| 日记素材 | `world.event_diary` 开启后可用 `/tide 素材` 查看近期片段。素材、已有 Markdown 日记和写日记工具相互独立。这里不会自动写日记。只有再授权 `world.event_dialogue` 并配置同伴编号，才会纳入可核实的同伴世界对话。 |
+
+**核对约定**　两个插件先按 README 说明互相绑定，再在潮汐打开 `memory.share_plans`，在潮笺打开 `tide.plans`。试问“周末有哪些约定？”仅回查当前会话近 90 天内带明确来源的登记记录，最多返回 3 项。共同安排需要已确认的记录。未绑定到该会话的旧条目和手动条目不在回查范围内。纯陪伴也支持这项联动。
+
+世界经历索引 `world_memory.sqlite3` 与本模式潮汐数据库放在同一目录，按当前私聊、对话及人格分开查询，最多回查 90 天。每次写入清理本会话过期索引。日记素材窗口、兴趣和体感记录在本地数据库。关闭开关会停用相应功能，已有文件仍会保留。引用、工具返回或提示可能传给所选聊天模型。不要把真实资料附在公开反馈里。
+
 ## 交给 Agent 安装
 
 把下面这段交给有权管理目标 AstrBot 实例的 Agent。管理员私聊标识可以在对应私聊发送 `/sid` 获取。只需要面板的用户无需准备模型或密钥。
 
-> 在我指定的 AstrBot 实例安装或更新 jxy1761-bit 的 astrbot_plugin_fish_tide。先核对实例、版本、现有插件来源和备份，保护本地改动，禁止覆盖同名私人版。优先从官方商店安装已审核的双模式版本，尚不可用时使用下方 GitHub 正式版。按本页步骤选择我授权的管理员私聊与人格，首次配置用纯陪伴。只修改已授权字段，不擅自打开上下文、模型、主动联系、日记、配对、游戏或其他服务。缺少绑定时保持关闭，列出缺项。最后检查加载、配置和面板，用脱敏结果报告版本、实际模式、开启的能力及回滚位置。不发送测试私聊，不调用游戏动作，不在报告里写密钥。
+> 在我指定的 AstrBot 实例安装或更新 jxy1761-bit 的 astrbot_plugin_fish_tide。先核对实例、版本、现有插件来源和备份，保护本地改动，禁止覆盖同名私人版。仅用本页的 GitHub 正式版。按发行页校验值验证 ZIP，固定版本从文件安装。按本页步骤选择我授权的管理员私聊与人格，首次配置用纯陪伴。只修改已授权字段，不擅自打开上下文、模型、主动联系、日记、配对、游戏或其他服务。缺少绑定时保持关闭，列出缺项。最后检查加载、配置和面板，用脱敏结果报告版本、实际模式、开启的能力及回滚位置。不发送测试私聊，不调用游戏动作，不在报告里写密钥。
 
 ### 1. 查环境并选一种安装来源
 
@@ -20,9 +46,7 @@
 
 | 来源 | 操作 |
 | --- | --- |
-| 官方商店 | 在 AstrBot WebUI 打开插件市场，选择官方默认源，搜索「潮汐」或 `astrbot_plugin_fish_tide`。核对作者 `jxy1761-bit`、仓库和版本，安装或更新。**双模式从 1.1.0 开始**，若商店仍显示更早版本，请刷新或使用 GitHub 正式版。 |
 | GitHub | 在插件管理选择通过仓库链接安装，粘贴 `https://github.com/jxy1761-bit/astrbot_plugin_fish_tide`。若要固定版本，在[发行页](https://github.com/jxy1761-bit/astrbot_plugin_fish_tide/releases)下载 `astrbot_plugin_fish_tide-版本号.zip`，比对同名 `.sha256` 后用本地 ZIP 安装。上传包升级时需再次核对来源与版本。 |
-| 作者维护的可选源 | 在插件源管理中添加 [market.json](https://raw.githubusercontent.com/jxy1761-bit/astrbot_plugin_fish_tide/market/market.json)，保留原官方源。此源还包含[潮笺](https://github.com/jxy1761-bit/astrbot_plugin_fish_recall)。选择需要的项目即可。 |
 
 不要用多种来源重复安装。已装同名插件先核实来源，若目录有本地改动、指向其他仓库或版本更高，请保留原件，不做自动覆盖或降级。
 
@@ -50,16 +74,14 @@
 有 WebUI 权限时也可直接执行上方步骤。以下路径按 AstrBot 4.30.5 列出，先核对目标版本。使用管理员提供的可信管理地址和已有 `plugin` 权限，凭据经 `X-API-Key` 请求头传递。不要把密钥拼进 URL、命令历史或输出。
 
 1. 读取 `GET /api/v1/plugins` 和 `GET /api/v1/plugins/failed`。比对 `name`、`author`、`repo`、`version`、`root_dir_name` 与加载状态。相同版本且已正常加载就跳过安装。失败目录先排障。
-2. 读取 `GET /api/v1/plugins/market`，只接受与本页项目一致的条目。新装时向 `POST /api/v1/plugins/install/github` 提交下方对象。市场 ID 使用查询返回值。若直接装 GitHub 仓库，只传 `repository`。固定版本 ZIP 走 `POST /api/v1/plugins/install/upload` 的 multipart 字段 `file`。
-3. 同源更新先核对版本，再调用 `POST /api/v1/plugins/update`，正文只指定 `{"plugin_id":"astrbot_plugin_fish_tide"}`。不要省略目标而更新整台实例。
+2. 新装时向 `POST /api/v1/plugins/install/github` 提交下方对象。固定版本 ZIP 走 `POST /api/v1/plugins/install/upload` 的 multipart 字段 `file`。二选一。
+3. 已核实原安装源为本 GitHub 仓库时，更新先核对版本，再调用 `POST /api/v1/plugins/update`，正文只指定 `{"plugin_id":"astrbot_plugin_fish_tide"}`。不要省略目标而更新整台实例。
 4. 读取 `GET /api/v1/plugins/astrbot_plugin_fish_tide/config`。按当前 schema 在内存中深合并 `data.config`，保留其他字段，配置有变化时才向同一路径 PUT `{"config":完整合并对象}`。保存会触发重载。原先被管理员停用时，需按授权决定是否恢复。
 5. 检查 HTTP 结果及业务 `status` 是否为 `ok`。再读插件列表和配置，核对 `failed=false`、`activated=true`、目标版本和模式、面板可用。若重载失败先查已保存的配置和失败列表，避免反复安装或重启所有插件。
 
 ```json
 {
-  "repository": "https://github.com/jxy1761-bit/astrbot_plugin_fish_tide",
-  "install_method": "market",
-  "market_plugin_id": "jxy1761-bit/astrbot_plugin_fish_tide"
+  "repository": "https://github.com/jxy1761-bit/astrbot_plugin_fish_tide"
 }
 ```
 

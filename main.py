@@ -21,6 +21,7 @@ from astrbot.core.utils.astrbot_path import (
 )
 
 from . import (
+    observations,
     accords,
     audit_queue,
     bridge,
@@ -177,6 +178,7 @@ class FishTide(Star):
         path = root / "tide.sqlite3"
         self.store = Tide(path, cfg, time.time())
         self.life = Life(path, {}, time.time(), world_enabled=cfg["world_enabled"])
+        self.life.flags = cfg
         self.life.plan_folder = cfg["plan_folder"]
         self.life.manual_limit = cfg["manual_limit"]
         self.life.manual_days = cfg["manual_days"]
@@ -220,6 +222,48 @@ class FishTide(Star):
             path=self.store.path,
         )
 
+    async def recall_events(self, owner, scope, query, days, explicit, text):
+        """Return only current-session outcomes to the enabled memory integration."""
+        if (
+            not self._active()
+            or not self.config["world_enabled"]
+            or not self.config["recall_enabled"]
+            or owner != self.store.owner
+        ):
+            return text
+        pid, _, _ = await self.context.persona_manager.resolve_selected_persona(
+            umo=owner, platform_name=owner.split(":")[0]
+        )
+        cid = await self.context.conversation_manager.get_curr_conversation_id(owner)
+        if (
+            not cid
+            or pid != self.config["persona_id"]
+            or scope
+            != hashlib.sha256(json.dumps([owner, cid, pid]).encode()).hexdigest()
+        ):
+            return text
+        result = await observations.enrich(self, scope, query, days, explicit, text)
+        return result if self._active() and self.receipt_scope == scope else text
+
+    async def recall_agreements(self, owner, scope):
+        """Expose scoped status and deadlines only with separate, mutual consent."""
+        if not (
+            self._active()
+            and self.config.get("recall_enabled")
+            and self.config.get("share_plans")
+            and not self.config.get("skip_promises")
+            and owner == self.store.owner
+            and scope
+        ):
+            return []
+        view = await self._panel_balance()
+        if not view or view.get("scope") != scope:
+            return []
+        rows = await asyncio.to_thread(
+            observations.agreement_rows, self.store.path, scope, time.time()
+        )
+        return rows if self._active() and self.receipt_scope == scope else []
+
     async def model_restriction(self):
         """Read tool eligibility without a world request or a new chat record."""
         if self._active():
@@ -242,7 +286,12 @@ class FishTide(Star):
             return
         t = state["at"]
         scope = self.receipt_scope
-        if self.config["world_enabled"] and scope and t >= self.next_learn:
+        if (
+            self.config["world_enabled"]
+            and not self.config.get("skip_habits")
+            and scope
+            and t >= self.next_learn
+        ):
             self.next_learn = t + 900
             try:
                 summary = await asyncio.to_thread(
@@ -433,6 +482,19 @@ class FishTide(Star):
                             self.emotion = {}
                             self.next_learn = 0
                             self.receipt_scope = sample["scope"]
+                        if not getattr(self.ocean, "paused", False):
+                            try:
+                                await asyncio.to_thread(
+                                    observations.sample,
+                                    self,
+                                    self.receipt_scope,
+                                    state,
+                                    now,
+                                )
+                            except Exception as exc:
+                                logger.warning(
+                                    "Tide sample unavailable: %s", type(exc).__name__
+                                )
                         if state.get("_tide_events") and bridge.ingest(
                             self.receipt_scope,
                             now,
@@ -568,69 +630,146 @@ class FishTide(Star):
                 )
                 self.world["status"] = "已确认游戏同步入睡"
                 return
-            action = "sleep" if sleep else "wake"
             marker = str(episode) if sleep else str(doing.get("since") or "")
             if not marker:
                 return
-            tool = (
-                self.context.get_llm_tool_manager()
-                .get_full_tool_set()
-                .get_tool(self.prefix + "do")
-            )
-            from types import SimpleNamespace
+            await self._transition(sleep, marker, now)
 
-            from astrbot.core.agent.mcp_client import MCPTool
-            from astrbot.core.agent.run_context import ContextWrapper
-            from astrbot.core.agent.runtime import AgentPermissions
-            from astrbot.core.provider.func_tool_manager import _PermissionGuardedTool
+    async def _transition(self, sleep, marker, now, *, manual=False):
+        owner = self.store.owner
+        action = "sleep" if sleep else "wake"
+        if (
+            not self._active()
+            or not self.config["world_enabled"]
+            or not self.prefix
+            or (manual and (not self.config["manual_wake"] or sleep))
+        ):
+            return
+        tool = (
+            self.context.get_llm_tool_manager()
+            .get_full_tool_set()
+            .get_tool(self.prefix + "do")
+        )
+        from types import SimpleNamespace
 
-            # Inspect the transport for readiness, but invoke only the permission guard.
-            raw = tool._wrapped if isinstance(tool, _PermissionGuardedTool) else None
-            if (
-                not isinstance(raw, MCPTool)
-                or not tool.active
-                or not raw.active
-                or raw.mcp_server_name != self.config["world_mcp_server"]
-                or raw.mcp_tool.name != "world_do"
-            ):
-                self.world["status"] = "等待游戏工具就绪"
-                return
-            client = raw.mcp_client
-            ctx = ContextWrapper(
-                context=SimpleNamespace(event=None, permissions=AgentPermissions()),
-                tool_call_timeout=12,
-            )
-            if await tool.check_permission(ctx):
-                self.world["status"] = "世界工具权限不足，未发送"
-                return
-            if not client.session:
-                self.world["status"] = "等待游戏连接空闲"
-                return
-            current = await asyncio.to_thread(self.store.view, time.time())
-            if (
-                current["phase"] == "睡眠" or current.get("pending_sleep", False)
-            ) != sleep:
-                return
-            if not await asyncio.to_thread(self.store.sync_mark, action, marker, now):
-                self.world["status"] = (
-                    "等待游戏确认 · 不重复操作"
-                    if sleep
-                    else "保留游戏自主睡眠或等待起床确认"
-                )
-                return
-            key = hashlib.sha256((owner + action + marker).encode()).hexdigest()[:32]
+        from astrbot.core.agent.mcp_client import MCPTool
+        from astrbot.core.agent.run_context import ContextWrapper
+        from astrbot.core.agent.runtime import AgentPermissions
+        from astrbot.core.provider.func_tool_manager import _PermissionGuardedTool
+
+        # Inspect the transport for readiness, but invoke only the permission guard.
+        raw = tool._wrapped if isinstance(tool, _PermissionGuardedTool) else None
+        if (
+            not isinstance(raw, MCPTool)
+            or not tool.active
+            or not raw.active
+            or raw.mcp_server_name != self.config["world_mcp_server"]
+            or raw.mcp_tool.name != "world_do"
+        ):
+            self.world["status"] = "等待游戏工具就绪"
+            return
+        client = raw.mcp_client
+        ctx = ContextWrapper(
+            context=SimpleNamespace(event=None, permissions=AgentPermissions()),
+            tool_call_timeout=12,
+        )
+        if await tool.check_permission(ctx):
+            self.world["status"] = "世界工具权限不足，未发送"
+            return
+        if not client.session:
+            self.world["status"] = "等待游戏连接空闲"
+            return
+        current = await asyncio.to_thread(self.store.view, time.time())
+        if (
+            not manual
+            and (current["phase"] == "睡眠" or current.get("pending_sleep", False))
+            != sleep
+        ):
+            return
+        if not await asyncio.to_thread(
+            self.store.sync_mark, action, marker, now, manual=manual
+        ):
             self.world["status"] = (
-                "已请求游戏" + ("入睡" if sleep else "起床") + " · 待确认"
+                "等待游戏确认 · 不重复操作"
+                if sleep
+                else "保留游戏自主睡眠或等待起床确认"
             )
-            logger.info("Tide world transition requested: %s", action)
-            self.rest_epoch += 1
-            await asyncio.to_thread(
-                inner.reserve, self.store.path, action, now, "潮汐同步"
-            )
-            result = await tool.call(ctx, id=action, request_id="tide-" + key)
-            if isinstance(result, str) or getattr(result, "isError", True):
-                self.world["status"] = "游戏操作未确认 · 不自动重发"
-                logger.warning("Tide world transition unconfirmed: %s", action)
+            return
+        key = hashlib.sha256((owner + action + marker).encode()).hexdigest()[:32]
+        self.world["status"] = (
+            "已请求游戏" + ("入睡" if sleep else "起床") + " · 待确认"
+        )
+        logger.info("Tide world transition requested: %s", action)
+        self.rest_epoch += 1
+        await asyncio.to_thread(
+            inner.reserve,
+            self.store.path,
+            action,
+            now,
+            "管理员确认" if manual else "潮汐同步",
+        )
+        result = await tool.call(ctx, id=action, request_id="tide-" + key)
+        if isinstance(result, str) or getattr(result, "isError", True):
+            self.world["status"] = "游戏操作未确认 · 不自动重发"
+            logger.warning("Tide world transition unconfirmed: %s", action)
+
+    async def _wake_sleep(self, scope, confirm, mid):
+        if (
+            not self.config["manual_wake"]
+            or not self.prefix
+            or not self.ocean._available()
+            or self.ocean.paused
+        ):
+            return "手动叫醒未开启或世界连接不可用。"
+        if self.world_lock.locked() or self.ocean.lock.locked():
+            return "当前正在同步，未执行。"
+        async with self.ocean.lock, self.world_lock:
+            ticket = getattr(self, "_wake_ticket", None)
+            self._wake_ticket = None
+            live = await self.ocean._read(self.ocean.routes[0])
+            now = time.time()
+            doing = live.get("doing") or {}
+            marker = str(doing.get("since") or "")
+            if (
+                not mid
+                or not marker
+                or len(marker) > 64
+                or not 0 <= now - datetime.fromisoformat(live["time"]).timestamp() < 180
+                or (live.get("figure") or {}).get("asleep") is not True
+                or (
+                    doing.get("name") not in ("睡觉", "小睡", "午睡", "打盹")
+                    and live["figure"].get("pose") != "sleep"
+                )
+                or (live.get("where") or {}).get("kind") != "home"
+                or live.get("crew")
+                or live.get("guests")
+                or doing.get("with")
+            ):
+                return "没有可确认的独自在家睡眠记录。"
+            if not confirm:
+                self._wake_ticket = (scope, marker, now, mid)
+                return "将请求结束当前游戏睡眠。60 秒内发送 /tide 确认叫醒 即可确认。"
+            if (
+                not ticket
+                or ticket[:2] != (scope, marker)
+                or not 0 <= now - ticket[2] < 60
+                or ticket[3] == mid
+            ):
+                return "本次睡眠或确认已变化，未执行。"
+            pending = await asyncio.to_thread(inner.pending, self.store.path)
+            if pending and now - pending["at"] < 180:
+                return "已有作息操作等待确认。"
+            current = await self._panel_balance()
+            if (
+                not current
+                or current.get("scope") != scope
+                or self.ocean.paused
+                or not self._active()
+            ):
+                return "当前会话绑定已变化。"
+            self.world["status"] = "未能确认操作条件，未发送"
+            await self._transition(False, marker, now, manual=True)
+            return self.world["status"]
 
     async def consider_rest(self, state, now, current_view=None):
         """Make a standalone, tool-free choice using only persona and physical signals."""
@@ -729,7 +868,11 @@ class FishTide(Star):
                 if self._active():
                     if self.worker and self.queue.empty():
                         self.queue.put_nowait(None)
-                    if self.space.enabled and self.config["peer_receipts"]:
+                    if (
+                        self.space.enabled
+                        and self.config["peer_receipts"]
+                        and not self.config.get("skip_sync")
+                    ):
                         service = self.space.service()
                         await asyncio.to_thread(
                             accords.sync,
@@ -836,14 +979,14 @@ class FishTide(Star):
                 t
                 for t in tools
                 if t.name != budget.NAME
-                and not re.fullmatch(
-                    r"mcp__.+__world_(?:now|do|say|go|friends|find|guide)", t.name
-                )
+                and not re.fullmatch(r"mcp__.+__world_.+", t.name)
             ]
             if len(keep) != len(tools):
                 req.func_tool = ToolSet(tools=keep)
             return
         if not scheduled:
+            if self.config["world_enabled"] and self.prefix:
+                observations.protect(self, event, req)
             return
         allowed = []
         if (
@@ -953,6 +1096,38 @@ class FishTide(Star):
             or event.unified_msg_origin != self.store.owner
             or getattr(event, "source", None) in ("cron", "plugin", "background_task")
         ):
+            return
+        if sub.strip() in {"兴趣", "留意", "稍后", "少提", "素材", "叫醒", "确认叫醒"}:
+            if event.get_extra("_api_key_allow_admin_role") is False or getattr(
+                event, "isolated_task", False
+            ):
+                return
+            view = await self._panel_balance()
+            if not view or not view.get("scope"):
+                yield event.plain_result("未找到与当前绑定一致的会话。")
+                return
+            if sub.strip() in {"叫醒", "确认叫醒"}:
+                if (
+                    getattr(event, "trigger", False)
+                    or getattr(event, "event_kind", None) != "message"
+                ):
+                    return
+                try:
+                    reply = await self._wake_sleep(
+                        view["scope"],
+                        sub.strip() == "确认叫醒",
+                        str(getattr(event.message_obj, "message_id", None) or ""),
+                    )
+                except Exception as exc:
+                    logger.warning("Manual wake unavailable: %s", type(exc).__name__)
+                    reply = "无法核实结果，请检查现场，不自动重发。"
+                yield event.plain_result(reply)
+                return
+            state = await asyncio.to_thread(self.store.view, time.time())
+            answer = await asyncio.to_thread(
+                observations.respond, self, view, state, sub.strip(), time.time()
+            )
+            yield event.plain_result(answer)
             return
         op = {
             "pause": "世界暂停",
@@ -1124,6 +1299,8 @@ class FishTide(Star):
             mood["detail"],
             link["tone"],
         ]
+        if state.get("company"):
+            facts.extend([state["company"]["feeling"], state["company"]["care"]])
         if link.get("cause"):
             facts.append(
                 f"约{int(max(0, now - link['time']) // 60)}分钟前的互动："
@@ -1179,6 +1356,8 @@ class FishTide(Star):
             policy=budget.snapshot(self.store.path, now.timestamp()),
         )
         meal = result["dining"]
+        if self.config.get("skip_dining"):
+            meal["hint"] = ""
         last = next((row for row in meal["meals"] if row["kind"] == "正餐"), None)
         meal["load"] = int(
             bool(
@@ -1559,7 +1738,7 @@ class FishTide(Star):
             logger.debug("Tide balance unavailable: %s", type(exc).__name__)
             return None
 
-    async def _project(self, state, persona=None, peer=False):
+    async def _project(self, state, persona=None, peer=False, *, keep_scope=False):
         # Only project onto a newly read snapshot, never into the journal.
         view = await self._panel_balance(persona)
         if not view:
@@ -1593,7 +1772,8 @@ class FishTide(Star):
         d["stress"] = max(0, min(100, base + stress))
         if not peer:
             self.personalize(state, view)
-        view.pop("scope", None)
+        if not keep_scope:
+            view.pop("scope", None)
         view.update(base_stress=base, live_stress=live, total_stress=d["stress"])
         d["duty"] = min(100, d["duty"] + confidence)
         mood = state["outlook"]
@@ -1680,7 +1860,7 @@ class FishTide(Star):
         baseline = self._pace(state, None)
         if baseline["until"] or baseline["sleep"]:
             return False
-        if lane == "continue":
+        if lane == "continue" or self.config.get("skip_leisure"):
             return True
         view = await self._project(state)
         pace = self._pace(state, view)
@@ -1840,6 +2020,8 @@ class FishTide(Star):
         }
         data["visits"] = []
         data.pop("tool_results", None)
+        data.pop("observations", None)
+        data.pop("company", None)
         data["life"].pop("audit", None)
         data["life"]["items"] = [
             r for r in data["life"]["items"] if r.get("kind") in ("约定", "串门约定")
@@ -2007,7 +2189,8 @@ class FishTide(Star):
 
     async def _snapshot(self):
         state = await asyncio.to_thread(self.store.view, time.time(), True)
-        balance_view = await self._project(state)
+        balance_view = await self._project(state, keep_scope=True)
+        scope = balance_view.pop("scope", None) if balance_view else None
         world = self.config["world_enabled"]
         book = await asyncio.to_thread(
             bridge.snapshot, self.store.path, time.time(), world_enabled=world
@@ -2055,6 +2238,13 @@ class FishTide(Star):
         }
 
         if world:
+            if balance_view:
+                try:
+                    data["observations"] = await asyncio.to_thread(
+                        observations.panel, self, scope, time.time()
+                    )
+                except Exception as exc:
+                    logger.warning("Optional panel unavailable: %s", type(exc).__name__)
             data.update(
                 budget=(balance_view or {}).get("budget")
                 or await asyncio.to_thread(
@@ -2064,7 +2254,9 @@ class FishTide(Star):
                 world_rest=self.world.copy(),
                 social=await asyncio.to_thread(
                     social.panel, self.store.path, self.social_kin, time.time()
-                ),
+                )
+                if not self.config.get("skip_social")
+                else {},
                 world_live=self.ocean.panel(balance_view, book) if self.ocean else {},
             )
         return data
@@ -2129,7 +2321,12 @@ class FishTide(Star):
         mid = getattr(obj, "message_id", None)
         if not mid or not actor or actor == str(getattr(obj, "self_id", "")):
             return
-        if umo == self.store.owner and actor == umo.split(":")[-1] and event.is_admin():
+        if (
+            umo == self.store.owner
+            and actor == umo.split(":")[-1]
+            and event.is_admin()
+            and event.get_extra("_api_key_allow_admin_role") is not False
+        ):
             source = "用户"
             self.last_incoming = time.time()
         elif (
@@ -2174,9 +2371,13 @@ class FishTide(Star):
                     if tool:
                         req.func_tool.add_tool(tool)
         incoming = str(getattr(obj, "message_str", "") or event.get_message_str())
-        if self.worker and not re.search(
-            r"(?i)(?:密钥|验证码|账号密码|访问令牌|Bearer\s|api[ _-]?key\b|-----BEGIN [A-Z ]*PRIVATE KEY|\bsk-[A-Za-z0-9_-]{12,})",
-            incoming,
+        if (
+            self.worker
+            and not (source == "串门" and self.config["skip_peer"])
+            and not re.search(
+                r"(?i)(?:密钥|验证码|账号密码|访问令牌|Bearer\s|api[ _-]?key\b|-----BEGIN [A-Z ]*PRIVATE KEY|\bsk-[A-Za-z0-9_-]{12,})",
+                incoming,
+            )
         ):
             event._tide_archive = self.store.path
             event._tide_pending = (source, mid, incoming, channel, now)
@@ -2195,6 +2396,8 @@ class FishTide(Star):
             mood["detail"],
             "面对当前对象时" + contact["tone"],
         ]
+        if source == "用户" and s.get("company"):
+            context.extend([s["company"]["feeling"], s["company"]["care"]])
         ability = s["capacity"]
         if ability["locked"]:
             event._tide_rest_context = True
@@ -2272,7 +2475,11 @@ class FishTide(Star):
             if cue := view.get("dining", {}).get("hint"):
                 note += "\n[自己的餐饮与往来] " + cue + "。"
         if source == "用户":
-            if view and not ability["locked"]:
+            if (
+                view
+                and not ability["locked"]
+                and not self.config.get("skip_shared_hint")
+            ):
                 peer_review = await asyncio.to_thread(self.life.review, now, True)
                 note += peer_review["hint"]
             if contact.get("focused"):
@@ -2296,6 +2503,41 @@ class FishTide(Star):
                 facts = await asyncio.to_thread(recall, path, incoming, topics, now)
                 if facts:
                     note += facts
+                try:
+                    cue = await asyncio.to_thread(
+                        observations.context, self, channel, incoming, now, s
+                    )
+                    if cue:
+                        note += "\n[本会话观察，仅供参考] " + cue
+                    if not self.config["recall_enabled"]:
+                        note = (
+                            await observations.enrich(
+                                self, channel, incoming, 7, False, ""
+                            )
+                            + "\n"
+                            + note
+                            if self.config.get("event_recall")
+                            else note
+                        )
+                except Exception as exc:
+                    logger.warning("Tide context unavailable: %s", type(exc).__name__)
+        if source == "用户" and self.config["tool_hints"] and not ability["locked"]:
+            offered = {
+                t.name for t in getattr(getattr(req, "func_tool", None), "tools", ())
+            }
+            labels = {
+                "fish_recall_search": "查原话",
+                "fish_recall_note": "写手记",
+                "fish_recall_archive": "按用户要求归档",
+                "fish_recall_timeline": "按日期核对",
+            }
+            if self.config["world_enabled"] and self.prefix:
+                labels.update(
+                    {self.prefix + "now": "查看现场", budget.NAME: "检查预算"}
+                )
+            names = [label for tool, label in labels.items() if tool in offered]
+            if names:
+                note += "\n本轮可选能力（仍需按权限使用）：" + "、".join(names)
         attach(req, note)
 
     @filter.on_agent_done(priority=100)
@@ -2346,7 +2588,22 @@ class FishTide(Star):
         if (
             self.prefix
             and key
-            and name in {self.prefix + x for x in ("do", "say", "go")}
+            and name
+            in {
+                self.prefix + x
+                for x in (
+                    "do",
+                    "say",
+                    "go",
+                    "now",
+                    "history",
+                    "find",
+                    "guide",
+                    "update",
+                    "feed",
+                    "friends",
+                )
+            }
         ):
             from astrbot.core.agent.mcp_client import MCPTool
 
@@ -2355,6 +2612,29 @@ class FishTide(Star):
                 not isinstance(raw, MCPTool)
                 or raw.mcp_server_name != self.config["world_mcp_server"]
             ):
+                return
+            op = name[len(self.prefix) :]
+            if (
+                getattr(getattr(raw, "mcp_tool", None), "name", None) != "world_" + op
+                or observations.eligible(self, event) != key
+            ):
+                return
+            try:
+                await asyncio.to_thread(
+                    observations.record,
+                    self,
+                    event,
+                    op,
+                    tool_args,
+                    tool_result,
+                    key,
+                    time.time(),
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Optional world evidence unavailable: %s", type(exc).__name__
+                )
+            if op not in {"do", "say", "go"}:
                 return
             await asyncio.to_thread(
                 integrations.ingest_tool, self.store.path, key, time.time(), tool_result
@@ -2693,13 +2973,14 @@ class FishTide(Star):
             and source == "用户"
             and result[0] is None
             and deferred
+            and not self.config["skip_tone"]
             and tone.needed(deferred, text)
         ):
             result = (deferred, "仅判断语气，约定待复核", "0")
         if not recovery and source == "用户" and result[0] is not None:
             code = result[0]
             sentiment = {"review": "无需复核"}
-            if tone.needed(code, text):
+            if not self.config["skip_tone"] and tone.needed(code, text):
                 cid, persona, last, previous = tone_scope or (None, None, 0, "")
                 proactive = ""
                 try:
@@ -2715,6 +2996,8 @@ class FishTide(Star):
                 )
                 if change.get("op") == "失约" and code not in ("R", "D"):
                     change.pop("op", None)
+        if self.config["manual_only"]:
+            change = {}
         for review in change.get("reviews", []):
             review["observed_at"] = (delivered or 0) if review["op"] == "已通知" else at
         if change.get("op") in ("新增", "修改", "延续"):

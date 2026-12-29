@@ -51,6 +51,90 @@ def _clip(x):
     return round(max(0, min(100, x)), 4)
 
 
+def _company(db, s):
+    """Project time together onto the two relationship drives, never their stored base."""
+    now = s["at"]
+    start = max(now - 48 * 3600, s["tracked"])
+    cursor = start
+    reserve = float(start == s["tracked"])
+    previous = None
+    shared = 0
+    care = ""
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='tide_inbox'").fetchone():
+        # Only paired deliveries to this owner, in the order the human wrote.
+        # Never let heavy LAN traffic displace the owner's evidence.
+        rows = db.execute(
+            """
+            SELECT json_extract(a.entry,'$.t') AS arrived, json_extract(r.entry,'$.label')
+            FROM tide_inbox i
+            JOIN journal a ON a.k=i.k||'arrival'
+            JOIN journal r ON r.k=i.k||'result'
+            WHERE i.source='用户' AND i.status='已判断' AND i.stamp BETWEEN ? AND ?
+              AND json_extract(a.entry,'$.source')='用户'
+              AND json_extract(r.entry,'$.source')='用户'
+              AND json_extract(r.entry,'$.status')='已判断'
+              AND json_extract(a.entry,'$.t') BETWEEN ? AND i.stamp
+              AND json_extract(r.entry,'$.t') BETWEEN i.stamp AND ?
+              AND NOT EXISTS (SELECT 1 FROM journal WHERE k=i.k||'correction')
+            ORDER BY arrived, a.id
+            """,
+            (start, now, start, now),
+        )
+        for at, label in rows:
+            if now - at < 6 * 3600:
+                if label == CODES["S"]:
+                    care = (
+                        "用户近期有过倾诉，留意对方的感受和后续，近况以本人新说的为准"
+                    )
+                elif label == CODES["C"]:
+                    care = "最近受到用户的关心，也想知道对方过得怎么样"
+                elif label in (CODES["R"], CODES["D"], CODES["H"]):
+                    care = (
+                        "在意之前的分歧给对方带来的感受，别把自己的好转当成对方已释怀"
+                    )
+                elif label in (CODES["F"], CODES["A"]):
+                    care = (
+                        "关系有所缓和，和解本身不代表对方准备结束聊天"
+                        if now - at < 1800
+                        else ""
+                    )
+            if label not in (CODES["N"], CODES["T"], CODES["C"], CODES["P"]):
+                previous = None
+                shared = 0
+                continue
+            # A hello gives a little relief. Count elapsed shared minutes, not messages.
+            reserve *= math.exp2(-(at - cursor) / 21600)
+            gap = at - previous if previous is not None else None
+            if gap is None or gap > 360:
+                shared = 0
+                gain = 0.06
+            else:
+                shared += min(gap, 180)
+                gain = min(gap, 180) / 900
+            reserve = min(1.0, reserve + gain)
+            previous = cursor = at
+    reserve *= math.exp2(-(now - cursor) / 21600)
+    missing = 1.0 - reserve
+    drives = s["drives"]
+    # Stored attachment is the long-term bond. Its displayed value measures longing.
+    base = drives["attachment"]
+    drives["attachment"] = _clip(base * 0.35 + 65 * missing)
+    drives["intimacy"] = _clip(drives["intimacy"] - 12 * missing)
+    pull = drives["attachment"] / 100
+    feeling = (
+        "很想找用户相处"
+        if pull >= 0.65
+        else "有些想念用户"
+        if pull >= 0.42
+        else "有相处后的满足感"
+        if shared >= 300 and reserve >= 0.75
+        else "还想和用户多待一会"
+        if previous is not None
+        else ""
+    )
+    return {"feeling": feeling, "pull": pull, "care": care}
+
+
 def outlook(s):
     """Summarize projected drives and separate recent contact histories."""
     d = s["drives"]
@@ -152,6 +236,8 @@ class Tide:
 
     def __init__(self, path, config, now):
         self.world_enabled = config.get("world_enabled") is True
+        self.fixed_relation = config.get("fixed_relation") is True
+        self.company = config.get("company") is True and not self.fixed_relation
         self.base = {k: config.get("base_" + k, v) for k, v in BASE.items()}
         self.decay = {k: config.get(k + "_half", v) for k, v in HALF_LIFE.items()}
         self.gain = config.get("fatigue_gain", 3)
@@ -393,7 +479,7 @@ class Tide:
             "night": night,
         }
 
-    def sync_mark(self, action, marker, now):
+    def sync_mark(self, action, marker, now, *, manual=False):
         """Reserve one world transition durably, without changing emotional state."""
         if (
             not self.world_enabled
@@ -413,6 +499,7 @@ class Tide:
                 return False
             if (
                 action == "wake"
+                and not manual
                 and not db.execute(
                     "SELECT 1 FROM world_rest WHERE kind='observed' AND marker=? AND stamp>?",
                     (marker, now - 43200),
@@ -612,6 +699,8 @@ class Tide:
                     for dim, amount in EFFECTS[code].items():
                         if source != "用户" and dim in ("attachment", "intimacy"):
                             dim = "social"
+                        if self.fixed_relation and dim in ("attachment", "intimacy"):
+                            continue
                         scale = (
                             relief
                             if peer_factor is not None and dim in ("joy", "stress")
@@ -722,6 +811,8 @@ class Tide:
                 else "未设置"
             )
             s["names"] = NAMES
+            if self.company:
+                s["company"] = _company(db, s)
             s["outlook"] = outlook(s)
             s.pop("imprint", None)
             if history:

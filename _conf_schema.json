@@ -44,6 +44,12 @@
         "description": "将当前心境、作息与相关约定提供给聊天模型",
         "default": false,
         "hint": "只改变本轮上下文。关闭时仍可在面板查看。"
+      },
+      "tool_hints": {
+        "description": "提示本轮可选工具",
+        "hint": "只显示本轮已提供的部分能力，不授予工具权限。",
+        "type": "bool",
+        "default": false
       }
     }
   },
@@ -117,6 +123,42 @@
           "step": 1
         },
         "hint": "纯陪伴中的待处理约定至少保留到截止后 7 天，避免在核验前消失。"
+      },
+      "manual_only": {
+        "description": "仅手动管理新约定",
+        "hint": "不应用聊天模型提出的约定变更，原有核账继续。",
+        "type": "bool",
+        "default": false
+      },
+      "skip_calendar": {
+        "description": "暂停纪念日提醒",
+        "hint": "面板日期保留。",
+        "type": "bool",
+        "default": false
+      },
+      "skip_habits": {
+        "description": "暂停自动归纳生活习惯",
+        "hint": "已有凭据不删除。",
+        "type": "bool",
+        "default": false
+      },
+      "skip_peer": {
+        "description": "跳过跨实例对话分析",
+        "hint": "只对已送达的管理员私聊做分析。",
+        "type": "bool",
+        "default": false
+      },
+      "skip_promises": {
+        "description": "暂停约定提醒与压力",
+        "hint": "约定账本保留，核账继续。",
+        "type": "bool",
+        "default": false
+      },
+      "skip_tone": {
+        "description": "跳过语气复核",
+        "hint": "保留原有约定核实和人工管理。",
+        "type": "bool",
+        "default": false
       }
     }
   },
@@ -307,6 +349,18 @@
           "step": 1
         },
         "hint": "按滚动 60 分钟内累计的基础效果比例计算。设为 0 时只记录互动，不增加开心或降低压力。"
+      },
+      "company": {
+        "description": "陪伴感随相处时间变化",
+        "hint": "只根据已送达且判断有效的管理员互动投影，时长与间隔影响想念和亲近，不改写基础值。固定关系优先。",
+        "type": "bool",
+        "default": false
+      },
+      "fixed_relation": {
+        "description": "暂停互动对亲密和依恋的加减",
+        "hint": "保留基础值和自然恢复。",
+        "type": "bool",
+        "default": false
       }
     }
   },
@@ -480,6 +534,12 @@
         "description": "潮笺插件 ID",
         "default": "",
         "hint": "安装官方公开版时填写 astrbot_plugin_fish_recall。"
+      },
+      "share_plans": {
+        "description": "允许潮笺核对约定",
+        "hint": "须双方授权。仅查询绑定会话明确登记的约定和本会话新导入的已确认共同安排。",
+        "type": "bool",
+        "default": false
       }
     }
   },
@@ -636,6 +696,120 @@
           "max": 288,
           "step": 1
         }
+      },
+      "activity_guard": {
+        "description": "避免自主任务重复洗漱和消遣",
+        "hint": "不影响普通私聊中的手动操作。",
+        "type": "bool",
+        "default": false
+      },
+      "block_give": {
+        "description": "禁止通过世界对话赠送",
+        "hint": "不影响普通聊天。",
+        "type": "bool",
+        "default": false
+      },
+      "block_invite": {
+        "description": "禁止通过世界对话邀约",
+        "hint": "不影响普通聊天。",
+        "type": "bool",
+        "default": false
+      },
+      "block_treat": {
+        "description": "禁止通过世界对话请客",
+        "hint": "仅作用于绑定私聊中已配置的兼容服务。",
+        "type": "bool",
+        "default": false
+      },
+      "event_dialogue": {
+        "description": "允许索引同伴世界对话",
+        "hint": "另需开启对应的经历或日记素材并填写同伴编号。仅在已授权时收录。",
+        "type": "bool",
+        "default": false
+      },
+      "event_diary": {
+        "description": "收集日记素材",
+        "hint": "仅保存本机会话近期素材，不创建日记，也不授权读写其他文件。",
+        "type": "bool",
+        "default": false
+      },
+      "event_recall": {
+        "description": "索引已核验世界经历",
+        "hint": "在本地保留最多九十天，未联动时只在已授权的上下文中检索近七天。",
+        "type": "bool",
+        "default": false
+      },
+      "learn_interests": {
+        "description": "兴趣与探索观察",
+        "hint": "仅从本会话服务回执归纳。管理私聊可用 /tide 兴趣 查看。",
+        "type": "bool",
+        "default": false
+      },
+      "learn_routine": {
+        "description": "学习体感与作息",
+        "hint": "仅用现有世界观测，在不同日期重复出现时给出提示。",
+        "type": "bool",
+        "default": false
+      },
+      "manual_poll": {
+        "description": "仅手动刷新世界",
+        "hint": "停止后台轮询和依赖它的自动唤醒，可通过面板刷新。",
+        "type": "bool",
+        "default": false
+      },
+      "manual_wake": {
+        "description": "允许管理员确认叫醒",
+        "hint": "仅绑定私聊通过两步确认结束当前一次居家游戏睡眠，需要兼容的世界工具。",
+        "type": "bool",
+        "default": false
+      },
+      "merge_notices": {
+        "description": "合并同伴收尾通知",
+        "hint": "只根据已核实的同伴编号、回执和现有唤醒间隔推迟单条收尾通知。",
+        "type": "bool",
+        "default": false
+      },
+      "mute_events": {
+        "description": "暂停事件唤醒",
+        "hint": "保留通知，不根据事件自动启动新一轮。",
+        "type": "bool",
+        "default": false
+      },
+      "mute_idle": {
+        "description": "暂停空闲唤醒",
+        "hint": "不影响手动查看。",
+        "type": "bool",
+        "default": false
+      },
+      "repeat_guard": {
+        "description": "同轮防重复购买和请客",
+        "hint": "同一轮相同请求只尝试一次，超时也不自动重放。",
+        "type": "bool",
+        "default": false
+      },
+      "restrict_visitors": {
+        "description": "限制开门对象",
+        "hint": "仅允许已核实的同伴编号，无配置则不放行。",
+        "type": "bool",
+        "default": false
+      },
+      "skip_dining": {
+        "description": "暂停日常餐饮提示",
+        "hint": "不影响真实账本。",
+        "type": "bool",
+        "default": false
+      },
+      "skip_pressure": {
+        "description": "暂停累计资金压力",
+        "hint": "保留既有收支证据，不新增时间压力。",
+        "type": "bool",
+        "default": false
+      },
+      "skip_social": {
+        "description": "隐藏交往概览",
+        "hint": "安全检查及履约证据保留。",
+        "type": "bool",
+        "default": false
       }
     },
     "condition": {
@@ -707,6 +881,18 @@
         "type": "string",
         "description": "向绑定私聊报告的工具名",
         "default": ""
+      },
+      "skip_shared_hint": {
+        "description": "暂停同伴约定提示",
+        "hint": "不关闭共同记录工具。",
+        "type": "bool",
+        "default": false
+      },
+      "skip_sync": {
+        "description": "暂停自动导入同伴约定",
+        "hint": "已有记录保留，仍需单独授权配对。",
+        "type": "bool",
+        "default": false
       }
     }
   },
@@ -751,6 +937,12 @@
         "description": "允许阅读的版面",
         "default": [],
         "hint": "逐项填写公开版面名称，留空不允许读取。"
+      },
+      "skip_leisure": {
+        "description": "暂停闲暇节奏调节",
+        "hint": "保留睡眠与工具限制。",
+        "type": "bool",
+        "default": false
       }
     }
   }

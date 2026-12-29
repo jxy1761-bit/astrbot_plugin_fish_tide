@@ -290,7 +290,8 @@ class World:
         failures = 0
         while self.active:
             try:
-                await self.tick()
+                if not self.cfg.get("manual_poll"):
+                    await self.tick()
                 failures = 0
             except Exception as exc:
                 failures += 1
@@ -363,6 +364,19 @@ class World:
                 st["cursor"] = batch.get("cursor") or st["cursor"]
                 st["backlog"] = [dict(it) for it in items]
                 news = st["news"]
+                if self.cfg.get("merge_notices") and self._auto_wake:
+                    from . import conversation
+
+                    conversation.queue(
+                        st,
+                        [x for x in items if x.get("kind") in WAKE],
+                        self.tide.social_kin,
+                        self.cfg["world_gap_min"] * 60,
+                        now,
+                        getattr(self.tide, "dialogue_end", None),
+                    )
+                else:
+                    st.pop("dialogue", None)
                 for item in items:
                     kind = item.get("kind")
                     text = " ".join(str(item.get("text") or "").split())[:720]
@@ -450,6 +464,15 @@ class World:
         if st["count"] >= int(self.cfg["world_day_max"]):
             return False
         news = st["news"]
+        if not manual:
+            if self.cfg.get("mute_events" if news else "mute_idle"):
+                return False
+            if (
+                news
+                and self.cfg.get("merge_notices")
+                and st.get("dialogue", {}).get("until", 0) > now
+            ):
+                return False
         if not news and not manual:
             try:
                 quiet = now - datetime.fromisoformat(last["last_call"]).timestamp()
@@ -507,6 +530,10 @@ class World:
             and (not self._auto_wake or self.paused)
         ):
             return False
+        if news and self.cfg.get("merge_notices"):
+            from . import conversation
+
+            prompt += conversation.hint(st, self.tide.social_kin)
         # Commit a single attempt before queue.put; interrupted delivery cannot replay a wake.
         previous = st["last_wake"]
         st.update(
@@ -536,6 +563,7 @@ class World:
             self.save()
             self.error = "平台尚未就绪，等待恢复"
             return False
+        st.pop("dialogue", None)
         st["events"].append({"t": now, "src": "wake", "kind": "wake", "text": trigger})
         self.save()
         return True

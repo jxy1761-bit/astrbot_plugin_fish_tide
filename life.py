@@ -336,7 +336,7 @@ class Life:
 
     def accrue(self, now, view, working=False, observe=False):
         """Accumulate validated time between nearby world polls, never panel refreshes."""
-        if not self.world_enabled:
+        if not self.world_enabled or getattr(self, "flags", {}).get("skip_pressure"):
             return 0, 0
         from . import budget, drive
 
@@ -504,6 +504,9 @@ class Life:
             )
             meta = {x["id"]: x["info"] for x in projected}
             outcomes = outlook.experience(db, now, peer)
+        if getattr(self, "flags", {}).get("skip_promises"):
+            rows = []
+            meta = {}
         rows.sort(
             key=lambda x: (
                 x[2] != "待定",
@@ -569,12 +572,18 @@ class Life:
             for x in state["dates"]
             if x["distance"] is not None
         ][:5]
+        if getattr(self, "flags", {}).get("skip_calendar"):
+            facts = []
         if focused:
             facts = [f for f in facts if f[-1] == 0]
         state["items"].sort(
             key=lambda x: (x.get("info", {}).get("due") or float("inf"), -x["created"])
         )
         for item in state["items"]:
+            if item["kind"] == "约定" and getattr(self, "flags", {}).get(
+                "skip_promises"
+            ):
+                continue
             if len(facts) >= 10:
                 break
             if focused and item["kind"] == "梦境":

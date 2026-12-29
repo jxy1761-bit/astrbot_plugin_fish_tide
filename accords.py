@@ -252,6 +252,7 @@ def sync(path, thread, scope, now, config):
                     "due": due,
                     "count_from": at,
                     "basis": "约定当日结束" if day else "共同安排 · 24小时",
+                    "origin_scope": scope or "",
                     "category": "其他",
                     "origin": "串门双方确认",
                 }
